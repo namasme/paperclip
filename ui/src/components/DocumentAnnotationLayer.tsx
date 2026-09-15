@@ -1,15 +1,18 @@
 import { Profiler, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, MessageSquarePlus } from "lucide-react";
-import type {
-  DocumentAnnotationAnchorState,
-  DocumentAnnotationThreadStatus,
+import {
+  projectMarkdownToText,
+  type DocumentAnnotationAnchorState,
+  type DocumentAnnotationThreadStatus,
 } from "@paperclipai/shared";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   buildAnchorFromContainerSelection,
+  buildDomRangeSelector,
   getContainerTextOffset,
   rangesForNormalizedSpan,
+  type AnchorContext,
 } from "@/lib/document-annotation-selection";
 import {
   initializeSelectionDebug,
@@ -27,6 +30,26 @@ export interface AnnotationOverlayThread {
   status: DocumentAnnotationThreadStatus;
   anchorState: DocumentAnnotationAnchorState;
   unreadCount?: number;
+  /**
+   * Stored anchor position in the markdown projection's normalized text
+   * (thread.normalizedStart). Disambiguates which occurrence of a repeated
+   * fragment the highlight/hit-target covers (STU-80).
+   */
+  normalizedStart?: number | null;
+  /**
+   * Stored context around the anchored fragment (thread.prefixText/
+   * suffixText). Preferred disambiguator over the position ratio — chrome
+   * text inside the container skews ratios and mis-anchors short fragments
+   * (STU-80 follow-up).
+   */
+  prefixText?: string | null;
+  suffixText?: string | null;
+  /**
+   * Exact DOM range selector stored on the thread's anchor selector
+   * (`thread.anchorSelector.range`). Primary anchoring mechanism — resolves
+   * the highlight to the exact captured range with no text search (STU-80).
+   */
+  anchorRange?: import("@paperclipai/shared").DocumentAnnotationDomRangeSelector | null;
 }
 
 export interface PendingAnchor {
@@ -71,6 +94,12 @@ export interface AnnotationLayerProps {
    * (e.g. once focus moves into the composer textarea).
    */
   pendingHighlightText?: string | null;
+  /** Projection-normalized start of the composer's anchored fragment (STU-80). */
+  pendingHighlightNormalizedStart?: number | null;
+  /** Stored quote context for the composer's anchored fragment (STU-80 follow-up). */
+  pendingHighlightContext?: AnchorContext | null;
+  /** Exact DOM range selector for the composer's anchored fragment (STU-80). */
+  pendingHighlightRange?: import("@paperclipai/shared").DocumentAnnotationDomRangeSelector | null;
 }
 
 /** Synthetic thread id used to render the in-progress (pending) comment highlight. */
@@ -251,7 +280,14 @@ export function DocumentAnnotationLayer({
   hideResolved = true,
   captureSelectionRequestId,
   pendingHighlightText = null,
+  pendingHighlightNormalizedStart = null,
+  pendingHighlightContext = null,
+  pendingHighlightRange = null,
 }: AnnotationLayerProps) {
+  const projectionTextLength = useMemo(
+    () => projectMarkdownToText(markdown).text.length,
+    [markdown],
+  );
   const [highlightRects, setHighlightRects] = useState<HighlightRect[]>([]);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   const [toolbarPosition, setToolbarPosition] = useState<ToolbarPosition | null>(null);
@@ -290,10 +326,17 @@ export function DocumentAnnotationLayer({
       focused: boolean;
       selectedText: string;
       nativeKind: NativeHighlightKind;
+      expectedNormalizedStart?: number | null;
+      anchorContext?: AnchorContext | null;
+      anchorRange?: import("@paperclipai/shared").DocumentAnnotationDomRangeSelector | null;
     }) => {
       const ranges = rangesForNormalizedSpan({
         container,
         selectedText: run.selectedText,
+        expectedNormalizedStart: run.expectedNormalizedStart ?? null,
+        projectionTextLength,
+        anchorContext: run.anchorContext ?? null,
+        domRange: run.anchorRange ?? null,
       });
       const startIndex = next.length;
       for (const range of ranges) {
@@ -335,6 +378,11 @@ export function DocumentAnnotationLayer({
         focused: isFocused,
         selectedText: thread.selectedText,
         nativeKind: nativeHighlightKind({ focused: isFocused, stale: isStale, resolved: isResolved }),
+        expectedNormalizedStart: thread.normalizedStart ?? null,
+        anchorContext: thread.prefixText != null || thread.suffixText != null
+          ? { prefix: thread.prefixText ?? "", suffix: thread.suffixText ?? "" }
+          : null,
+        anchorRange: thread.anchorRange ?? null,
       });
     }
     // Keep the in-progress (pending) comment selection brightly highlighted so the
@@ -347,6 +395,9 @@ export function DocumentAnnotationLayer({
         focused: true,
         selectedText: pendingHighlightText,
         nativeKind: "focused",
+        expectedNormalizedStart: pendingHighlightNormalizedStart,
+        anchorContext: pendingHighlightContext,
+        anchorRange: pendingHighlightRange,
       });
     }
     setNativeHighlightRanges(nativeHighlightInstanceId, nativeRanges);
@@ -360,7 +411,7 @@ export function DocumentAnnotationLayer({
       width: activeRect.width,
       height: activeRect.height,
     } : null);
-  }, [containerRef, focusedThreadId, nativeHighlightInstanceId, onAnchorRectChange, pendingHighlightText, visibleThreads]);
+  }, [containerRef, focusedThreadId, nativeHighlightInstanceId, onAnchorRectChange, pendingHighlightContext, pendingHighlightNormalizedStart, pendingHighlightRange, pendingHighlightText, projectionTextLength, visibleThreads]);
 
   useLayoutEffect(() => {
     computeHighlightRects();
@@ -443,6 +494,10 @@ export function DocumentAnnotationLayer({
     if (!containerOffset) return null;
     const anchor = buildAnchorFromContainerSelection({ markdown, containerOffset });
     if (!anchor) return null;
+    // Store the exact DOM anchoring of the live selection (RangeSelector
+    // pattern, STU-80): the render path then resolves the exact range with
+    // no occurrence search; selectors/context stay as fallback.
+    anchor.selector.range = buildDomRangeSelector(container, range);
     const overlayRect = overlay.getBoundingClientRect();
     const rect = range.getBoundingClientRect();
     const top = Math.max(0, rect.top - overlayRect.top - 36);
