@@ -26,6 +26,14 @@ Options:
   --dry-run              Print resolved upload settings without calling the API
   --help, -h             Show this help
 
+The final-comment snippet leads with the in-app artifact deep link
+(/<company-prefix>/issues/<issue-identifier>#attachment-<attachment-id>):
+use that as the artifact link in final comments — clicking it opens the task
+page and scroll-highlights the artifact row. The raw content path is printed
+as a secondary "raw file" link that opens/downloads the file itself. When the
+issue identifier cannot be resolved via GET /api/issues/{issueId}, the
+snippet falls back to the content-path-only form.
+
 Examples:
   scripts/paperclip-upload-artifact.sh dist/demo.mp4 \
     --title "Demo video render" \
@@ -119,6 +127,31 @@ request_json() {
 
   cat "$response_file"
   rm -f "$response_file"
+}
+
+fetch_issue_identifier() {
+  # Best-effort lookup of the issue identifier (e.g. STU-53) for the in-app
+  # artifact deep link. Prints empty and returns 0 on any failure so the
+  # upload flow falls back to the content-path-only snippet.
+  local issue_id="$1"
+  local response_file status_code identifier
+  response_file="$(mktemp)"
+  status_code="$(
+    curl -s -w '%{http_code}' -o "$response_file" \
+      "$api_base/issues/$issue_id" \
+      -H "Authorization: Bearer $PAPERCLIP_API_KEY" \
+      -H "X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID"
+  )" || { rm -f "$response_file"; return 0; }
+  if [[ "$status_code" -lt 200 || "$status_code" -ge 300 ]]; then
+    rm -f "$response_file"
+    return 0
+  fi
+  identifier="$(jq -r '.identifier // empty' "$response_file" 2>/dev/null)" || identifier=""
+  rm -f "$response_file"
+  if [[ -n "$identifier" ]]; then
+    printf '%s' "$identifier"
+  fi
+  return 0
 }
 
 upload_file() {
@@ -267,7 +300,7 @@ if [[ "$dry_run" == "1" ]]; then
     --arg status "$status" \
     --argjson createWorkProduct "$create_work_product_json" \
     --argjson isPrimary "$is_primary_json" \
-    '{file: $file, issueId: $issueId, companyId: $companyId, title: $title, summary: $summary, contentType: $contentType, status: $status, createWorkProduct: $createWorkProduct, isPrimary: $isPrimary}'
+    '{file: $file, issueId: $issueId, companyId: $companyId, title: $title, summary: $summary, contentType: $contentType, status: $status, createWorkProduct: $createWorkProduct, isPrimary: $isPrimary, deepLinkPathPattern: "/<company-prefix>/issues/<issue-identifier>#attachment-<attachment-id>", deepLinkResolution: "issue identifier resolved via GET /api/issues/{issueId} after upload; falls back to the content path when unavailable"}'
   exit 0
 fi
 
@@ -289,10 +322,23 @@ attachment="$(
     "$content_type"
 )"
 
+# In-app artifact deep link: /<company-prefix>/issues/<issue-identifier>#attachment-<id>.
+# The issue identifier (company prefix derived by stripping the trailing -<number>)
+# is resolved best-effort at emit time; when unavailable the snippets below fall
+# back to the content-path-only form (previous behavior).
+attachment_id="$(jq -r '.id // empty' <<<"$attachment")"
+deep_link=""
+issue_identifier="$(fetch_issue_identifier "$issue_id")"
+if [[ -n "$issue_identifier" && -n "$attachment_id" ]]; then
+  company_prefix="$(printf '%s' "$issue_identifier" | sed -E 's/-[0-9]+$//' | tr '[:lower:]' '[:upper:]')"
+  if [[ -n "$company_prefix" && "$company_prefix" != "$issue_identifier" ]]; then
+    deep_link="/$company_prefix/issues/$issue_identifier#attachment-$attachment_id"
+  fi
+fi
+
 work_product="null"
 if [[ "$create_work_product" == "1" ]]; then
   is_primary_json="$(json_bool "$is_primary")"
-  attachment_id="$(jq -r '.id // empty' <<<"$attachment")"
   byte_size="$(jq -r '.byteSize // 0' <<<"$attachment")"
   content_path="$(jq -r '.contentPath // empty' <<<"$attachment")"
   open_path="$(jq -r '.openPath // .contentPath // empty' <<<"$attachment")"
@@ -350,8 +396,8 @@ if [[ "$create_work_product" == "1" ]]; then
 fi
 
 if [[ "$output_format" == "json" ]]; then
-  jq -n --argjson attachment "$attachment" --argjson workProduct "$work_product" \
-    '{attachment: $attachment, workProduct: $workProduct}'
+  jq -n --argjson attachment "$attachment" --argjson workProduct "$work_product" --arg deepLink "$deep_link" \
+    '{attachment: $attachment, workProduct: $workProduct, deepLink: (if $deepLink == "" then null else $deepLink end)}'
   exit 0
 fi
 
@@ -361,6 +407,9 @@ attachment_id="$(jq -r '.id // empty' <<<"$attachment")"
 work_product_id="$(jq -r '.id // empty' <<<"$work_product")"
 
 printf 'Uploaded artifact\n\n'
+if [[ -n "$deep_link" ]]; then
+  printf -- '- Deep link: [%s](%s)\n' "$title" "$deep_link"
+fi
 printf -- '- Attachment: [%s](%s)\n' "$title" "$content_path"
 printf -- '- Download: [%s](%s)\n' "$title" "$download_path"
 printf -- '- Attachment ID: `%s`\n' "$attachment_id"
@@ -368,4 +417,9 @@ if [[ -n "$work_product_id" ]]; then
   printf -- '- Work product ID: `%s`\n' "$work_product_id"
 fi
 printf '\nFinal comment snippet:\n\n'
-printf -- '- Artifact: [%s](%s)\n' "$title" "$content_path"
+if [[ -n "$deep_link" ]]; then
+  printf -- '- Artifact: [%s](%s)\n' "$title" "$deep_link"
+  printf -- '- Raw file (opens/downloads the file itself): [%s](%s)\n' "$title" "$content_path"
+else
+  printf -- '- Artifact: [%s](%s)\n' "$title" "$content_path"
+fi

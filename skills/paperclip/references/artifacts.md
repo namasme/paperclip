@@ -12,6 +12,19 @@ scripts/paperclip-upload-artifact.sh path/to/output.webm \
 
 The helper uses `PAPERCLIP_API_URL`, `PAPERCLIP_API_KEY`, `PAPERCLIP_COMPANY_ID`, `PAPERCLIP_TASK_ID`, and `PAPERCLIP_RUN_ID`. It uploads the file as an issue attachment, creates an attachment-backed artifact work product by default, and prints issue-safe markdown links for your final comment.
 
+## Final-comment artifact links (deep link first)
+
+In final comments, link artifacts with the **in-app deep link** the helper prints:
+
+```markdown
+- Artifact: [Walkthrough render](/<company-prefix>/issues/<issue-identifier>#attachment-<attachment-id>)
+- Raw file (opens/downloads the file itself): [Walkthrough render](/api/attachments/<attachment-id>/content)
+```
+
+Clicking the deep link opens the task page and scroll-highlights the artifact row. Keep the raw content path as a secondary "raw file" link only — it opens/downloads the file itself, not the artifact entry. The helper resolves the issue identifier and company prefix via `GET /api/issues/{issueId}` when emitting; if that lookup fails it falls back to the content-path-only snippet, which is still acceptable.
+
+Known cosmetic defect (until the upstream fix ships): the comment renderer chips for these deep links show a polluted label like `STU-x#attachment-…` and fire a doomed issue lookup. Navigation is unaffected — the href keeps the hash and the artifact row is scroll-highlighted. Prefer the deep link anyway.
+
 ## Workspace-Only File References
 
 Use a workspace-only reference only when the file should stay in the project or
@@ -60,7 +73,7 @@ curl -sS -X POST \
   --data-binary @workspace-file-work-product.json
 ```
 
-If the helper is unavailable, use the Paperclip API directly:
+If the helper is unavailable, use the Paperclip API directly. When you then write the final comment by hand, still prefer the deep-link form above (resolve the issue identifier via `GET /api/issues/{issueId}`) over the raw content path:
 
 ```bash
 curl -sS -X POST \
