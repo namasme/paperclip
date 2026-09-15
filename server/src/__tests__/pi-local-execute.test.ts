@@ -27,6 +27,46 @@ process.exit(0);
   await fs.chmod(commandPath, 0o755);
 }
 
+async function writeSkillBinProbePiCommand(commandPath: string, resultPath: string): Promise<void> {
+  // Fake `pi` that, on the real execution path, resolves the skill-provided
+  // `demo-tool` command BY NAME through the inherited PATH and records whether
+  // it was actually callable. A PATH-injection regression surfaces here as the
+  // exact documented silent failure: spawnSync cannot resolve the command and
+  // reports ENOENT (status null), the local equivalent of `exit 127`.
+  const script = `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+if (process.argv.includes("--list-models")) {
+  console.log("provider  model");
+  console.log("google    gemini-3-flash-preview");
+  process.exit(0);
+}
+const probe = spawnSync("demo-tool", ["hello"], { encoding: "utf8" });
+fs.writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify({
+  status: probe.status,
+  stdout: probe.stdout,
+  stderr: probe.stderr,
+  errorCode: probe.error ? probe.error.code : null,
+}));
+console.log(JSON.stringify({ type: "agent_start" }));
+console.log(JSON.stringify({ type: "turn_start" }));
+console.log(JSON.stringify({ type: "turn_end", message: { role: "assistant", content: "" }, toolResults: [] }));
+console.log(JSON.stringify({ type: "agent_end", messages: [] }));
+process.exit(0);
+`;
+  await fs.writeFile(commandPath, script, "utf8");
+  await fs.chmod(commandPath, 0o755);
+}
+
+async function writeDemoToolBinScript(binPath: string): Promise<void> {
+  const script = `#!/usr/bin/env node
+console.log("demo-tool ok");
+process.exit(0);
+`;
+  await fs.writeFile(binPath, script, "utf8");
+  await fs.chmod(binPath, 0o755);
+}
+
 async function writeEnvDumpPiCommand(commandPath: string, envDumpPath: string): Promise<void> {
   const script = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -145,6 +185,74 @@ describe("pi_local execute", () => {
       const entries = capturedPath.split(path.delimiter);
       expect(entries[0]).toBe(skillBinDir);
       expect(entries.filter((entry) => entry === skillBinDir)).toHaveLength(1);
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a skill-provided bin command callable in the spawned Pi child PATH", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-pi-skill-bin-callable-"));
+    const workspace = path.join(root, "workspace");
+    const commandPath = path.join(root, "pi");
+    const skillDir = path.join(root, "skills", "demo-skill");
+    const skillBinDir = path.join(skillDir, "bin");
+    const binCommandPath = path.join(skillBinDir, "demo-tool");
+    const resultPath = path.join(root, "bin-probe-result.json");
+    await fs.mkdir(workspace, { recursive: true });
+    await fs.mkdir(skillBinDir, { recursive: true });
+    await fs.writeFile(path.join(skillDir, "SKILL.md"), "# demo-skill\n", "utf8");
+    await writeDemoToolBinScript(binCommandPath);
+    await writeSkillBinProbePiCommand(commandPath, resultPath);
+
+    const previousHome = process.env.HOME;
+    process.env.HOME = root;
+
+    try {
+      await execute({
+        runId: "run-pi-skill-bin-callable",
+        agent: {
+          id: "agent-skill-bin-callable",
+          companyId: "company-skill-bin-callable",
+          name: "Pi Agent",
+          adapterType: "pi_local",
+          adapterConfig: {},
+        },
+        runtime: {
+          sessionId: null,
+          sessionParams: null,
+          sessionDisplayId: null,
+          taskKey: null,
+        },
+        config: {
+          command: commandPath,
+          cwd: workspace,
+          model: "google/gemini-3-flash-preview",
+          promptTemplate: "Keep working.",
+          paperclipRuntimeSkills: [
+            { key: "demo-skill", runtimeName: "demo-skill", source: skillDir },
+          ],
+          paperclipSkillSync: {
+            desiredSkills: ["demo-skill"],
+          },
+        },
+        context: {},
+        authToken: "run-jwt-token",
+        onLog: async () => {},
+      });
+
+      const result = JSON.parse(await fs.readFile(resultPath, "utf8")) as {
+        status: number | null;
+        stdout: string;
+        stderr: string;
+        errorCode: string | null;
+      };
+      // ENOENT (status null) is the silent failure mode this regression guards
+      // against: the skill bin command is unreachable from the child PATH.
+      expect(result.errorCode).toBeNull();
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("demo-tool ok");
     } finally {
       if (previousHome === undefined) delete process.env.HOME;
       else process.env.HOME = previousHome;
