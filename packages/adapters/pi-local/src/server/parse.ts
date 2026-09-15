@@ -93,15 +93,23 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
     if (eventType === "turn_end") {
       const message = asRecord(event.message);
       if (message) {
-        const content = message.content as string | Array<{ type: string; text?: string }>;
-        const text = extractTextContent(content);
-        if (text) {
-          result.finalMessage = text;
-          result.messages.push(text);
+        // Pi can end a turn on non-assistant messages (e.g. user/toolResult roles
+        // carrying tool results). Honor message.role so a user-role message never
+        // overwrites the assistant finalMessage. A missing role keeps the
+        // historical assistant assumption for backward compatibility.
+        const role = asString(message.role, "assistant");
+        const isAssistant = role === "assistant";
+        if (isAssistant) {
+          const content = message.content as string | Array<{ type: string; text?: string }>;
+          const text = extractTextContent(content);
+          if (text) {
+            result.finalMessage = text;
+            result.messages.push(text);
+          }
         }
-        
+
         // Extract usage and cost from assistant message
-        const usage = asRecord(message.usage);
+        const usage = isAssistant ? asRecord(message.usage) : null;
         if (usage) {
           result.usage.inputTokens += asNumber(usage.input, 0);
           result.usage.outputTokens += asNumber(usage.output, 0);

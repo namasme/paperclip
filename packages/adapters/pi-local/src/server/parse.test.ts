@@ -101,6 +101,68 @@ describe("parsePiJsonl", () => {
     expect(parsed.toolCalls[0].result).toBe("File not found");
   });
 
+  it("regression: does not overwrite finalMessage with user-role turn_end content", () => {
+    const stdout = [
+      JSON.stringify({
+        type: "turn_end",
+        message: {
+          role: "assistant",
+          content: "Assistant answer",
+        },
+      }),
+      JSON.stringify({
+        type: "turn_end",
+        message: {
+          role: "user",
+          content: "tool results fed back",
+        },
+      }),
+    ].join("\n");
+
+    const parsed = parsePiJsonl(stdout);
+    expect(parsed.finalMessage).toBe("Assistant answer");
+    expect(parsed.messages).toContain("Assistant answer");
+    expect(parsed.messages).not.toContain("tool results fed back");
+  });
+
+  it("regression: does not accumulate usage from user-role turn_end messages", () => {
+    const stdout = [
+      JSON.stringify({
+        type: "turn_end",
+        message: {
+          role: "user",
+          content: "tool results fed back",
+          usage: {
+            input: 1000,
+            output: 500,
+            cacheRead: 0,
+            cost: { total: 1 },
+          },
+        },
+      }),
+    ].join("\n");
+
+    const parsed = parsePiJsonl(stdout);
+    expect(parsed.usage.inputTokens).toBe(0);
+    expect(parsed.usage.outputTokens).toBe(0);
+    expect(parsed.usage.costUsd).toBe(0);
+    expect(parsed.finalMessage).toBeNull();
+  });
+
+  it("keeps the historical assistant assumption for turn_end messages without a role", () => {
+    const stdout = [
+      JSON.stringify({
+        type: "turn_end",
+        message: {
+          content: "Legacy roleless event",
+        },
+      }),
+    ].join("\n");
+
+    const parsed = parsePiJsonl(stdout);
+    expect(parsed.finalMessage).toBe("Legacy roleless event");
+  });
+
   it("extracts usage and cost from turn_end events", () => {
     const stdout = [
       JSON.stringify({

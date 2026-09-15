@@ -128,6 +128,11 @@ export function parsePiStdoutLine(line: string, ts: string): TranscriptEntry[] {
     const entries: TranscriptEntry[] = [];
     
     if (message) {
+      // Pi can end a turn on non-assistant messages (e.g. user-role messages
+      // carrying tool results). Honor message.role so user-role text is not
+      // misattributed to the assistant. A missing role keeps the historical
+      // assistant assumption for backward compatibility.
+      const role = asString(message.role, "assistant");
       const content = message.content as string | Array<{ type: string; text?: string; thinking?: string }>;
       const { text, thinking } = extractTextContent(content);
       
@@ -135,7 +140,11 @@ export function parsePiStdoutLine(line: string, ts: string): TranscriptEntry[] {
         entries.push({ kind: "thinking", ts, text: thinking });
       }
       if (text) {
-        entries.push({ kind: "assistant", ts, text });
+        if (role === "user") {
+          entries.push({ kind: "user", ts, text });
+        } else {
+          entries.push({ kind: "assistant", ts, text });
+        }
       }
     }
     
@@ -226,6 +235,10 @@ export function parsePiStdoutLine(line: string, ts: string): TranscriptEntry[] {
   if (type === "message_end") {
     const message = asRecord(parsed.message);
     if (message) {
+      // Honor message.role: user-role messages (e.g. tool results fed back into
+      // the conversation) must not be attributed to the assistant. A missing
+      // role keeps the historical assistant assumption for backward compatibility.
+      const role = asString(message.role, "assistant");
       const content = message.content as string | Array<{ type: string; text?: string; thinking?: string }>;
       const { text, thinking } = extractTextContent(content);
       
@@ -236,9 +249,13 @@ export function parsePiStdoutLine(line: string, ts: string): TranscriptEntry[] {
         entries.push({ kind: "thinking", ts, text: thinking });
       }
       
-      // Emit final text block if present
+      // Emit final text block if present, attributed to the speaking role
       if (text) {
-        entries.push({ kind: "assistant", ts, text });
+        if (role === "user") {
+          entries.push({ kind: "user", ts, text });
+        } else {
+          entries.push({ kind: "assistant", ts, text });
+        }
       }
       
       return entries;
