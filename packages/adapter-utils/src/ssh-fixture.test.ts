@@ -500,6 +500,49 @@ describe("ssh env-lab fixture", () => {
     await target.cleanup();
   });
 
+  it("sources bash/zsh login profiles through their interpreter, not plain sh", async () => {
+    const target = await buildSshSpawnTarget({
+      spec: {
+        host: "ssh.example.test",
+        port: 22,
+        username: "ssh-user",
+        remoteCwd: "/srv/paperclip/workspace",
+        remoteWorkspacePath: "/srv/paperclip/workspace",
+        privateKey: null,
+        knownHosts: null,
+        strictHostKeyChecking: true,
+      },
+      command: "node",
+      args: ["--version"],
+      env: {},
+    });
+
+    const remoteScript = String(target.args.at(-1) ?? "");
+    // .bash_profile/.zprofile are bash/zsh files: sourcing them under plain
+    // sh dies on bash-only syntax (arrays, herestrings) and a parse error
+    // aborts the whole `sh -c` chain with exit 2 before `|| true` can fire.
+    // Regression: a Datadog-managed ~/.bash_profile with bash arrays broke
+    // every remote command on the host (observed 2026-09-16, exit 2 with no
+    // stderr). The fix routes those two through bash/zsh when present.
+    // The ssh argument wraps the script as `sh -c '...'` with escaped inner
+    // quotes; assert on quote-agnostic fragments so the test survives the
+    // wrapping.
+    expect(remoteScript).toContain("bash -c ");
+    expect(remoteScript).toContain("zsh -c ");
+    expect(remoteScript).toContain(".bash_profile");
+    expect(remoteScript).toContain(".zprofile");
+    // The old direct-source form (dash parse-error trap) is gone.
+    expect(remoteScript).not.toContain(".bash_profile >/dev/null 2>&1 || true");
+    expect(remoteScript).not.toContain(".zprofile >/dev/null 2>&1 || true");
+    // POSIX profiles still source directly so their exports propagate.
+    expect(remoteScript).toContain(". /etc/profile >/dev/null 2>&1 || true");
+    expect(remoteScript).toContain('. "$HOME/.profile" >/dev/null 2>&1 || true');
+    // The bash/zsh path capture re-exports PATH so profile-provided
+    // node/agent CLIs still resolve.
+    expect(remoteScript).toContain('PATH="$_np"');
+    await target.cleanup();
+  });
+
   it("rejects invalid environment variable keys when constructing SSH spawn targets", async () => {
     await expect(
       buildSshSpawnTarget({

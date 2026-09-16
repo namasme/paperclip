@@ -1273,6 +1273,32 @@ export function buildKnownHostsEntry(input: {
   return `[${input.host}]:${input.port} ${input.publicKey.trim()}`;
 }
 
+// Login-profile source lines for the remote `sh -c` prologue. /etc/profile
+// and ~/.profile are POSIX login files — sourced directly under the remote
+// /bin/sh (dash on Debian/Ubuntu) so their exports (PATH) propagate to the
+// command. ~/.bash_profile and ~/.zprofile are bash/zsh login files and are
+// NOT promised to parse under plain sh: a bash-specific profile (arrays,
+// herestrings) raises a parse error that aborts the whole `sh -c` chain with
+// exit 2 before `|| true` can fire, silently breaking every remote command
+// on that host. So those two are sourced through their own interpreter when
+// it exists, with PATH captured and re-exported so operator hosts that expose
+// node/agent CLIs only via the profile keep working; if the interpreter is
+// missing or the profile fails to load, it is skipped — the graceful
+// degradation the old `|| true` intended but could not deliver.
+function loginProfileSourceLines(): string[] {
+  return [
+    'if [ -f /etc/profile ]; then . /etc/profile >/dev/null 2>&1 || true; fi',
+    'if [ -f "$HOME/.profile" ]; then . "$HOME/.profile" >/dev/null 2>&1 || true; fi',
+    'if [ -f "$HOME/.bash_profile" ] || [ -f "$HOME/.bashrc" ]; then '
+      + 'if command -v bash >/dev/null 2>&1; then '
+      + '_np=$(bash -c \'if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile" >/dev/null 2>&1; elif [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc" >/dev/null 2>&1; fi; printf %s "$PATH"\') '
+      + '&& [ -n "$_np" ] && PATH="$_np"; unset _np; fi; true; fi',
+    'if [ -f "$HOME/.zprofile" ] && command -v zsh >/dev/null 2>&1; then '
+      + '_np=$(zsh -c \'. "$HOME/.zprofile" >/dev/null 2>&1; printf %s "$PATH"\') '
+      + '&& [ -n "$_np" ] && PATH="$_np"; unset _np; true; fi',
+  ];
+}
+
 export async function runSshCommand(
   config: SshConnectionConfig,
   remoteCommand: string,
@@ -1301,18 +1327,11 @@ export async function runSshCommand(
     // profile re-exports. The SSH target is an operator-configured host, not a
     // Paperclip sandbox image, so it can expose `node` or an agent CLI only
     // through a login profile; a non-login SSH command would miss that PATH.
-    // Source `/etc/profile` first so a host that exposes the PATH through
-    // `/etc/profile.d` scripts still resolves node and the agent CLI.
-    // The script no longer sources `nvm.sh`; a profile that adds nvm still runs.
-    // .bash_profile typically sources .bashrc itself; only source .bashrc
-    // directly when no .bash_profile exists, so a host that adds nvm in
-    // .bashrc still resolves node without a double-run of the setup.
+    // Profile sourcing is interpreter-aware (see loginProfileSourceLines):
+    // bash/zsh profiles are sourced by bash/zsh, not the remote sh.
     const envArgs = envEntries.map(([key, value]) => `${key}=${shellQuote(value)}`);
     const remoteScript = [
-      'if [ -f /etc/profile ]; then . /etc/profile >/dev/null 2>&1 || true; fi',
-      'if [ -f "$HOME/.profile" ]; then . "$HOME/.profile" >/dev/null 2>&1 || true; fi',
-      'if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile" >/dev/null 2>&1 || true; elif [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc" >/dev/null 2>&1 || true; fi',
-      'if [ -f "$HOME/.zprofile" ]; then . "$HOME/.zprofile" >/dev/null 2>&1 || true; fi',
+      ...loginProfileSourceLines(),
       envArgs.length > 0
         ? `exec env ${envArgs.join(" ")} sh -c ${shellQuote(remoteCommand)}`
         : `exec sh -c ${shellQuote(remoteCommand)}`,
@@ -1373,10 +1392,7 @@ export async function buildSshSpawnTarget(input: {
   // directly when no .bash_profile exists, so a host that adds nvm in
   // .bashrc still resolves node without a double-run of the setup.
   const remoteScript = [
-    'if [ -f /etc/profile ]; then . /etc/profile >/dev/null 2>&1 || true; fi',
-    'if [ -f "$HOME/.profile" ]; then . "$HOME/.profile" >/dev/null 2>&1 || true; fi',
-    'if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile" >/dev/null 2>&1 || true; elif [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc" >/dev/null 2>&1 || true; fi',
-    'if [ -f "$HOME/.zprofile" ]; then . "$HOME/.zprofile" >/dev/null 2>&1 || true; fi',
+    ...loginProfileSourceLines(),
     `cd ${shellQuote(input.spec.remoteCwd)}`,
     envArgs.length > 0
       ? `exec env ${envArgs.join(" ")} ${remoteCommandParts}`
