@@ -67,6 +67,24 @@ const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const PAPERCLIP_SESSIONS_DIR = path.join(os.homedir(), ".pi", "paperclips");
 const PI_AGENT_SKILLS_DIR = path.join(os.homedir(), ".pi", "agent", "skills");
 
+// LOCAL PATCH (anacleto, 2026-09-08): derive the run's Pi skills dir from the
+// agent's configured PI_CODING_AGENT_DIR so profile-isolated agents inject and
+// load skills under their own profile instead of the founder's ~/.pi/agent.
+// Upstream issue pending; a Paperclip update reverts this file silently.
+function expandAgentDirTilde(value: string): string {
+  if (value === "~") return os.homedir();
+  if (value.startsWith("~/")) return path.join(os.homedir(), value.slice(2));
+  return value;
+}
+
+export function resolvePiSkillsDir(config: Record<string, unknown>): string {
+  const envConfig = parseObject(config?.env);
+  const rawDir = envConfig.PI_CODING_AGENT_DIR;
+  const rawValue = rawDir && typeof rawDir === "object" ? parseObject(rawDir).value : rawDir;
+  const agentDir = asString(rawValue, "").trim();
+  return agentDir ? path.join(path.resolve(expandAgentDirTilde(agentDir)), "skills") : PI_AGENT_SKILLS_DIR;
+}
+
 function firstNonEmptyLine(text: string): string {
   return (
     text
@@ -94,36 +112,38 @@ async function ensurePiSkillsInjected(
   onLog: AdapterExecutionContext["onLog"],
   skillsEntries: Array<{ key: string; runtimeName: string; source: string }>,
   desiredSkillNames?: string[],
+  skillsDir?: string,
 ) {
+  const targetDir = skillsDir ?? PI_AGENT_SKILLS_DIR;
   const desiredSet = new Set(desiredSkillNames ?? skillsEntries.map((entry) => entry.key));
   const selectedEntries = skillsEntries.filter((entry) => desiredSet.has(entry.key));
   if (selectedEntries.length === 0) return;
-  await fs.mkdir(PI_AGENT_SKILLS_DIR, { recursive: true });
+  await fs.mkdir(targetDir, { recursive: true });
   const removedSkills = await removeMaintainerOnlySkillSymlinks(
-    PI_AGENT_SKILLS_DIR,
+    targetDir,
     selectedEntries.map((entry) => entry.runtimeName),
   );
   for (const skillName of removedSkills) {
     await onLog(
       "stderr",
-      `[paperclip] Removed maintainer-only Pi skill "${skillName}" from ${PI_AGENT_SKILLS_DIR}\n`,
+      `[paperclip] Removed maintainer-only Pi skill "${skillName}" from ${targetDir}\n`,
     );
   }
 
   for (const entry of selectedEntries) {
-    const target = path.join(PI_AGENT_SKILLS_DIR, entry.runtimeName);
+    const target = path.join(targetDir, entry.runtimeName);
 
     try {
       const result = await ensurePaperclipSkillSymlink(entry.source, target);
       if (result === "skipped") continue;
       await onLog(
         "stderr",
-        `[paperclip] ${result === "repaired" ? "Repaired" : "Injected"} Pi skill "${entry.runtimeName}" into ${PI_AGENT_SKILLS_DIR}\n`,
+        `[paperclip] ${result === "repaired" ? "Repaired" : "Injected"} Pi skill "${entry.runtimeName}" into ${targetDir}\n`,
       );
     } catch (err) {
       await onLog(
         "stderr",
-        `[paperclip] Failed to inject Pi skill "${entry.runtimeName}" into ${PI_AGENT_SKILLS_DIR}: ${err instanceof Error ? err.message : String(err)}\n`,
+        `[paperclip] Failed to inject Pi skill "${entry.runtimeName}" into ${targetDir}: ${err instanceof Error ? err.message : String(err)}\n`,
       );
     }
   }
@@ -275,7 +295,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const piSkillEntries = await readPaperclipRuntimeSkillEntries(config, __moduleDir);
   const desiredPiSkillNames = resolveLegacyPaperclipDesiredSkillNames(config, piSkillEntries);
   if (!executionTargetIsRemote) {
-    await ensurePiSkillsInjected(onLog, piSkillEntries, desiredPiSkillNames);
+    await ensurePiSkillsInjected(onLog, piSkillEntries, desiredPiSkillNames, resolvePiSkillsDir(config));
   }
 
   // Build environment
@@ -668,7 +688,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
       args.push("--tools", "read,bash,edit,write,grep,find,ls");
       args.push("--session", sessionFile);
-      args.push("--skill", remoteSkillsDir ?? PI_AGENT_SKILLS_DIR);
+      args.push("--skill", remoteSkillsDir ?? resolvePiSkillsDir(config));
 
       if (extraArgs.length > 0) args.push(...extraArgs);
       args.push("--extension", attributionExtensionPath);
