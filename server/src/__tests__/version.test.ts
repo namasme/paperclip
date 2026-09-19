@@ -160,6 +160,40 @@ describe("resolveServerVersion", () => {
     ).toBe("2026.725.0-canary.2");
   });
 
+  it("prefers the build-info stamped version over the live git describe", () => {
+    const debugLog = vi.fn();
+    const gitDescribeCommand = vi.fn(() => "v2020.1.1-1-gdeadbee0\n");
+
+    expect(
+      resolveServerVersion({
+        // The stamp is the warm-cache describe the build resolved; the live
+        // subprocess under a cold launchd-spawned process can exceed the
+        // 1500ms ceiling — the stamp wins so the version is deterministic.
+        buildInfoVersion: "v2026.831.1-5-g4ed1450b0",
+        packageVersion: "0.3.1",
+        gitDescribeCommand,
+        debugLog,
+      }),
+    ).toBe("2026.831.1+5.git.4ed1450b0");
+
+    expect(gitDescribeCommand).not.toHaveBeenCalled();
+    expect(debugLog).toHaveBeenCalledWith(
+      { reason: "build_info_version" },
+      "using stamped build-info version for server version",
+    );
+  });
+
+  it("uses the live git describe when no build-info stamp carries a version", () => {
+    expect(
+      resolveServerVersion({
+        buildInfoVersion: null,
+        packageVersion: "0.3.1",
+        gitDescribeCommand: () => "v2026.831.1-5-g4ed1450b0\n",
+        debugLog: vi.fn(),
+      }),
+    ).toBe("2026.831.1+5.git.4ed1450b0");
+  });
+
   it("keeps the live git-derived version even when a build version is stamped", () => {
     expect(
       resolveServerVersion({

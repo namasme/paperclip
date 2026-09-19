@@ -43,3 +43,29 @@ export function readBuildVersion(
     return null;
   }
 }
+
+/**
+ * Read the `version` field from the build stamp (`dist/build-info.json`,
+ * written by server/scripts/write-build-stamp.mjs at build time). This is the
+ * warm-cache `git describe` the build resolved — the runtime never needs to
+ * spawn git under a timeout (a cold launchd-spawned process can exceed the
+ * ceiling in version.ts and silently fall back to the placeholder package
+ * version).
+ */
+export function readBuildInfoVersion(
+  opts: {
+    readJsonFile?: (path: string) => unknown;
+    path?: string;
+  } = {},
+): string | null {
+  const stampPath =
+    opts.path ?? fileURLToPath(new URL("../dist/build-info.json", import.meta.url));
+  try {
+    const readJsonFile =
+      opts.readJsonFile ?? ((path: string) => JSON.parse(readFileSync(path, "utf8") as string));
+    const info = readJsonFile(stampPath) as { version?: unknown } | null;
+    return info && typeof info.version === "string" ? parseBuildVersion(info.version) : null;
+  } catch {
+    return null;
+  }
+}

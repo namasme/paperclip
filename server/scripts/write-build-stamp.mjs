@@ -69,15 +69,64 @@ function readGitCommit() {
  */
 function main() {
   const commit = resolveBuildCommit(readGitCommit(), process.env.PAPERCLIP_BUILD_COMMIT);
+  const version = resolveBuildVersion(readGitDescribe(), process.env.PAPERCLIP_BUILD_VERSION);
 
-  if (!commit) {
+  if (!commit && !version) {
     console.log("[build-stamp] no commit available; wrote no build stamp");
     return;
   }
 
   mkdirSync(distDir, { recursive: true });
-  writeFileSync(outFile, `${JSON.stringify({ commit }, null, 2)}\n`);
-  console.log(`[build-stamp] wrote ${outFile} commit=${commit}`);
+  const info = {};
+  if (commit) info.commit = commit;
+  if (version) info.version = version;
+  writeFileSync(outFile, `${JSON.stringify(info, null, 2)}\n`);
+  console.log(
+    `[build-stamp] wrote ${outFile}` +
+      (commit ? ` commit=${commit}` : "") +
+      (version ? ` version=${version}` : ""),
+  );
+}
+
+
+/**
+ * Read the git describe string for the build stamp (build-time, warm cache:
+ * no timeout pressure — a runtime `git describe` under a cold launchd-spawned
+ * process can exceed the 1500ms ceiling in server/src/version.ts and silently
+ * fall back to the placeholder package version). Return null on any failure.
+ *
+ * @returns {string | null}
+ */
+function readGitDescribe() {
+  try {
+    const out = execFileSync(
+      "git",
+      ["describe", "--tags", "--match", "v*", "--long", "--dirty"],
+      { cwd: serverDir, stdio: ["ignore", "pipe", "ignore"] },
+    )
+      .toString()
+      .trim();
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prefer the supplied version (the PAPERCLIP_BUILD_VERSION env, mirroring
+ * resolveBuildCommit's PAPERCLIP_BUILD_COMMIT pattern for image builds),
+ * fall back to the live git describe.
+ *
+ * @param {unknown} gitDescribe The `git describe` result, or null on failure.
+ * @param {unknown} suppliedVersion The `PAPERCLIP_BUILD_VERSION` value.
+ * @returns {string | null}
+ */
+export function resolveBuildVersion(gitDescribe, suppliedVersion) {
+  const supplied = typeof suppliedVersion === "string" ? suppliedVersion.trim() : "";
+  if (supplied) return supplied;
+  const git = typeof gitDescribe === "string" ? gitDescribe.trim() : "";
+  if (git) return git;
+  return null;
 }
 
 // Run only when node invokes this file directly (the `build` script). A test

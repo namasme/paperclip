@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { parseBuildCommit, readBuildCommit } from "./build-commit.js";
-import { parseBuildVersion, readBuildVersion } from "./build-version.js";
+import { parseBuildVersion, readBuildInfoVersion, readBuildVersion } from "./build-version.js";
 
 type PackageJson = {
   version?: string;
@@ -151,6 +151,7 @@ export function resolveServerVersion(
   opts: {
     buildCommit?: string | null;
     buildVersion?: string | null;
+    buildInfoVersion?: string | null;
     gitDescribeCommand?: GitDescribeCommand;
     packageVersion?: string;
     debugLog?: DebugLog;
@@ -177,6 +178,24 @@ export function resolveServerVersion(
     return packageVersion;
   }
 
+  // Prefer a version stamped into the build by write-build-stamp.mjs (the
+  // warm-cache `git describe` resolved at build time, in
+  // dist/build-info.json). A runtime `git describe` under a cold,
+  // launchd-spawned process can exceed the 1500ms ceiling above and silently
+  // fall back to the placeholder package version — the stamp is
+  // deterministic and free to read.
+  const buildInfoVersion =
+    opts.buildInfoVersion === undefined
+      ? readBuildInfoVersion()
+      : parseBuildVersion(opts.buildInfoVersion);
+  if (buildInfoVersion) {
+    debugLog(
+      { reason: "build_info_version" },
+      "using stamped build-info version for server version",
+    );
+    return parseGitDescribeVersion(buildInfoVersion) ?? buildInfoVersion;
+  }
+
   try {
     const parsedVersion = parseGitDescribeVersion(gitDescribeCommand());
     if (parsedVersion) return parsedVersion;
@@ -193,11 +212,8 @@ export function resolveServerVersion(
     );
   }
 
-  // Prefer a version stamped into the build. A Docker image has no `.git`, so
-  // the git describe above cannot run; CI computes the version on the build
-  // runner and bakes it in, carrying the real CalVer instead of the source
-  // placeholder. Parsed with the same rules as a live checkout, so both report
-  // the same string. Falls through to the coarser build-commit stamp when unset.
+  // A version stamped via the env/file mechanism (Docker images bake it in
+  // when `.git` is absent; same parser as a live checkout).
   const buildVersion =
     opts.buildVersion === undefined
       ? readBuildVersion()
