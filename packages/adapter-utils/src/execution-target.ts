@@ -92,6 +92,7 @@ import {
 import type { RuntimeProgressSink, RuntimeStatusSink } from "./runtime-progress.js";
 import type { LocalProcessSandboxOptions } from "./local-process-sandbox.js";
 import type { RunnerIngressEndpoint } from "./runner-connectivity.js";
+import { createHerdrCommandManagedRuntimeRunner } from "./herdr.js";
 
 export type { RuntimeProgressSink } from "./runtime-progress.js";
 
@@ -135,6 +136,28 @@ export interface AdapterLocalExecutionTarget extends AdapterExecutionTargetWorks
   kind: "local";
   environmentId?: string | null;
   leaseId?: string | null;
+}
+
+/**
+ * A local execution target supervised by an external herdr server
+ * (https://herdr.dev): the command runs inside a pane of a persistent herdr
+ * workspace instead of a Paperclip-owned child process. The host, filesystem,
+ * and cwd semantics are identical to `kind: "local"` — the difference is
+ * process ownership. The herdr server owns the PTY, so a Paperclip service
+ * restart leaves an in-flight agent run alive: the next Paperclip process
+ * reattaches through the herdr CLI (workspace create / pane run / pane read /
+ * workspace close; see `herdr.ts`). Configured per agent via
+ * `adapterConfig.execution: { supervisor: "herdr", ... }`.
+ */
+export interface AdapterHerdrExecutionTarget extends AdapterExecutionTargetWorkspaceMetadata {
+  kind: "local";
+  supervisor: "herdr";
+  environmentId?: string | null;
+  leaseId?: string | null;
+  /** herdr session label prefix for created workspaces (default "paperclip"). */
+  labelPrefix?: string | null;
+  /** Timeout in ms for individual herdr CLI calls (default 30000). */
+  cliTimeoutMs?: number | null;
 }
 
 export interface AdapterSshExecutionTarget extends AdapterExecutionTargetWorkspaceMetadata {
@@ -237,9 +260,9 @@ export interface AdapterSandboxExecutionTarget extends AdapterExecutionTargetWor
 
 export type AdapterExecutionTarget =
   | AdapterLocalExecutionTarget
+  | AdapterHerdrExecutionTarget
   | AdapterSshExecutionTarget
   | AdapterSandboxExecutionTarget;
-
 export type AdapterRemoteExecutionSpec = SshRemoteExecutionSpec;
 
 // The adapter-facing managed-runtime asset type. Aliased to the sandbox/command
@@ -451,6 +474,20 @@ function isAdapterExecutionTargetInstance(value: unknown): value is AdapterExecu
   if (parsed.transport === "ssh") return parseSshRemoteExecutionSpec(parseObject(parsed.spec)) !== null;
   if (parsed.transport !== "sandbox") return false;
   return readStringMeta(parsed, "remoteCwd") !== null;
+}
+
+/** True only for a local target supervised by the herdr server. */
+export function adapterExecutionTargetUsesHerdr(
+  target: AdapterExecutionTarget | null | undefined,
+): target is AdapterHerdrExecutionTarget {
+  return target?.kind === "local" && (target as AdapterHerdrExecutionTarget).supervisor === "herdr";
+}
+
+/** Describe the supervision mode of a local target for logs ("local"/"herdr"). */
+export function describeAdapterLocalSupervisor(
+  target: AdapterExecutionTarget | null | undefined,
+): "local" | "herdr" {
+  return adapterExecutionTargetUsesHerdr(target) ? "herdr" : "local";
 }
 
 export function adapterExecutionTargetToRemoteSpec(
@@ -916,6 +953,25 @@ export async function runAdapterExecutionTargetProcess(
     }
   }
 
+  if (adapterExecutionTargetUsesHerdr(target)) {
+    const runner = createHerdrCommandManagedRuntimeRunner({
+      runId,
+      spec: {
+        labelPrefix: target.labelPrefix ?? null,
+        cliTimeoutMs: target.cliTimeoutMs ?? null,
+      },
+    });
+    return await runner.execute({
+      command,
+      args,
+      cwd: options.cwd,
+      env: options.env,
+      stdin: options.stdin,
+      timeoutMs: options.timeoutSec > 0 ? options.timeoutSec * 1000 : undefined,
+      onLog: options.onLog,
+    });
+  }
+
   const env =
     target?.kind === "remote" && target.transport === "ssh"
       ? sanitizeRemoteExecutionEnv(options.env)
@@ -1318,6 +1374,16 @@ export async function ensureAdapterExecutionTargetDirectory(
 export function adapterExecutionTargetSessionIdentity(
   target: AdapterExecutionTarget | null | undefined,
 ): Record<string, unknown> | null {
+  if (adapterExecutionTargetUsesHerdr(target)) {
+    // A herdr-supervised local run keeps session state under the same local
+    // filesystem as `kind:"local"`; the supervisor marker keys resume
+    // compatibility so a session started under herdr only resumes under
+    // herdr (the pane's shell env differs) and vice versa.
+    return {
+      supervisor: "herdr",
+      labelPrefix: target.labelPrefix ?? null,
+    };
+  }
   if (!target || target.kind === "local") return null;
   if (target.transport === "ssh") return buildRemoteExecutionSessionIdentity(target.spec);
   return {
@@ -1333,6 +1399,10 @@ export function adapterExecutionTargetSessionMatches(
   saved: unknown,
   target: AdapterExecutionTarget | null | undefined,
 ): boolean {
+  if (adapterExecutionTargetUsesHerdr(target)) {
+    const parsedSaved = parseObject(saved);
+    return readStringMeta(parsedSaved, "supervisor") === "herdr";
+  }
   if (!target || target.kind === "local") {
     return Object.keys(parseObject(saved)).length === 0;
   }
@@ -1351,12 +1421,14 @@ export function adapterExecutionTargetSessionMatches(
 export function parseAdapterExecutionTarget(value: unknown): AdapterExecutionTarget | null {
   const parsed = parseObject(value);
   const kind = readStringMeta(parsed, "kind");
-
-  if (kind === "local") {
+  if (kind === "local" && readStringMeta(parsed, "supervisor") === "herdr") {
     return {
       kind: "local",
+      supervisor: "herdr",
       environmentId: readStringMeta(parsed, "environmentId"),
       leaseId: readStringMeta(parsed, "leaseId"),
+      labelPrefix: readStringMeta(parsed, "labelPrefix"),
+      cliTimeoutMs: typeof parsed.cliTimeoutMs === "number" ? parsed.cliTimeoutMs : null,
     };
   }
 

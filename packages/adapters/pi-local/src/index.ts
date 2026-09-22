@@ -47,6 +47,18 @@ Operational fields:
   (redaction + head/tail cap) regardless of mode. Invalid explicit mode values
   fail safe to "raw" rather than enabling a lossy transformation.
 
+Execution fields:
+- execution.supervisor (string, optional): set to "herdr" to run every heartbeat command inside a persistent herdr server pane, so runs survive Paperclip service restarts
+- execution.labelPrefix (string, optional): herdr workspace label prefix (default "paperclip")
+- execution.cliTimeoutMs (number, optional): per-CLI-call timeout in milliseconds (default 30000)
+
+Use execution.supervisor "herdr" when:
+- Agent runs must survive Paperclip service restarts or maintenance windows
+
+Don't use when:
+- herdr is not installed (the environment test fails fast with an install hint)
+- The agent runs on a sandbox or ssh environment (herdr is local-host only; remote targets ignore it and won't combine with it)
+
 Notes:
 - Pi supports multiple providers and models. Use \`pi --list-models\` to list available options.
 - Paperclip requires an explicit \`model\` value for \`pi_local\` agents.

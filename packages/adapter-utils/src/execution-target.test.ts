@@ -4,10 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as ssh from "./ssh.js";
 import * as serverUtils from "./server-utils.js";
 import {
+  adapterExecutionTargetSessionIdentity,
+  adapterExecutionTargetSessionMatches,
+  adapterExecutionTargetUsesHerdr,
   cleanupGitHubOperationLaunchers,
   prepareGitHubOperationLaunchers,
   adapterExecutionTargetUsesManagedHome,
+  describeAdapterLocalSupervisor,
   ensureAdapterExecutionTargetRuntimeCommandInstalled,
+  parseAdapterExecutionTarget,
   resolveAdapterExecutionTargetCwd,
   runAdapterExecutionTargetProcess,
   runAdapterExecutionTargetShellCommand,
@@ -387,5 +392,122 @@ describe("GitHub launcher lifecycle", () => {
       cwd: "/remote/workspace", timeoutMs: 5_000 });
     await expect(cleanupGitHubOperationLaunchers({ runId: "../other", target })).rejects.toThrow("Invalid GitHub launcher run ID");
     expect(runner.execute).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("herdr-supervised local execution targets", () => {
+  const herdrTarget = {
+    kind: "local",
+    supervisor: "herdr",
+    labelPrefix: "agent",
+    cliTimeoutMs: 5,
+  } as const;
+
+  it("round-trips a serialized herdr target through parseAdapterExecutionTarget", () => {
+    const parsed = parseAdapterExecutionTarget({
+      kind: "local",
+      supervisor: "herdr",
+      labelPrefix: "x",
+      cliTimeoutMs: 5,
+    });
+    expect(parsed).toEqual({
+      kind: "local",
+      supervisor: "herdr",
+      environmentId: null,
+      leaseId: null,
+      labelPrefix: "x",
+      cliTimeoutMs: 5,
+    });
+
+    // The label prefix and CLI timeout ride on the same optional-metadata
+    // fields: absent reads back as null, never undefined, so a round-trip
+    // never fabricates a default.
+    expect(parseAdapterExecutionTarget({ kind: "local", supervisor: "herdr" })).toEqual({
+      kind: "local",
+      supervisor: "herdr",
+      environmentId: null,
+      leaseId: null,
+      labelPrefix: null,
+      cliTimeoutMs: null,
+    });
+  });
+
+  it("rejects kind:local without the herdr supervisor and other malformed shapes", () => {
+    expect(parseAdapterExecutionTarget({ kind: "local" })).toBeNull();
+    expect(parseAdapterExecutionTarget({ kind: "local", supervisor: "other" })).toBeNull();
+    expect(parseAdapterExecutionTarget({ supervisor: "herdr" })).toBeNull();
+    expect(parseAdapterExecutionTarget({ kind: "local", supervisor: "herdr" })).not.toBeNull();
+  });
+
+  it("marks exactly the herdr target as herdr-supervised across the union", () => {
+    expect(adapterExecutionTargetUsesHerdr(herdrTarget)).toBe(true);
+    // A local target without the supervisor marker is the plain local kind.
+    expect(adapterExecutionTargetUsesHerdr({ kind: "local" })).toBe(false);
+    expect(adapterExecutionTargetUsesHerdr(null)).toBe(false);
+    expect(
+      adapterExecutionTargetUsesHerdr({
+        kind: "remote",
+        transport: "ssh",
+        remoteCwd: "/srv/w",
+        spec: {
+          host: "ssh.example.test",
+          port: 22,
+          username: "ssh-user",
+          remoteCwd: "/srv/w",
+          remoteWorkspacePath: "/srv/w",
+          privateKey: null,
+          knownHosts: null,
+          strictHostKeyChecking: true,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      adapterExecutionTargetUsesHerdr({
+        kind: "remote",
+        transport: "sandbox",
+        providerKey: "e2b",
+        remoteCwd: "/remote/workspace",
+      }),
+    ).toBe(false);
+
+    // The log-facing supervisor name follows the same taxonomy.
+    expect(describeAdapterLocalSupervisor(herdrTarget)).toBe("herdr");
+    expect(describeAdapterLocalSupervisor({ kind: "local" })).toBe("local");
+    expect(describeAdapterLocalSupervisor(null)).toBe("local");
+  });
+
+  it("keys resume identity on supervisor herdr and never crosses supervision modes", () => {
+    const identity = adapterExecutionTargetSessionIdentity(herdrTarget);
+    expect(identity).toEqual({ supervisor: "herdr", labelPrefix: "agent" });
+    // A herdr target without a prefix still carries the supervisor marker.
+    expect(adapterExecutionTargetSessionIdentity({ kind: "local", supervisor: "herdr" })).toEqual(
+      { supervisor: "herdr", labelPrefix: null },
+    );
+
+    // A herdr session resumes under herdr...
+    expect(adapterExecutionTargetSessionMatches({ supervisor: "herdr" }, herdrTarget)).toBe(
+      true,
+    );
+    // ...and never under plain local (empty saved identity) or a sandbox
+    // identity: the pane shell env differs, so cross-mode resume is refused.
+    expect(adapterExecutionTargetSessionMatches({}, herdrTarget)).toBe(false);
+    expect(
+      adapterExecutionTargetSessionMatches(
+        {
+          transport: "sandbox",
+          providerKey: "e2b",
+          environmentId: null,
+          leaseId: null,
+          remoteCwd: "/remote/workspace",
+        },
+        herdrTarget,
+      ),
+    ).toBe(false);
+
+    // Symmetrically, a plain local target never resumes a herdr session.
+    expect(
+      adapterExecutionTargetSessionMatches({ supervisor: "herdr" }, { kind: "local" }),
+    ).toBe(false);
+    expect(adapterExecutionTargetSessionMatches({}, { kind: "local" })).toBe(true);
   });
 });

@@ -11,6 +11,7 @@ import {
   overrideAdapterExecutionTargetRemoteCwd,
   adapterExecutionTargetSessionIdentity,
   adapterExecutionTargetSessionMatches,
+  adapterExecutionTargetUsesHerdr,
   adapterExecutionTargetUsesManagedHome,
   adapterExecutionTargetUsesPaperclipBridge,
   describeAdapterExecutionTarget,
@@ -27,6 +28,7 @@ import {
   runAdapterExecutionTargetShellCommand,
   startAdapterExecutionTargetPaperclipBridge,
 } from "@paperclipai/adapter-utils/execution-target";
+import type { AdapterHerdrExecutionTarget } from "@paperclipai/adapter-utils/execution-target";
 import {
   asString,
   asNumber,
@@ -247,10 +249,28 @@ async function readSavedSessionCwd(input: {
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const providerStop = createProviderStoppedBoundary(ctx.onProviderStopped);
   const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
-  const executionTarget = readAdapterExecutionTarget({
+  let executionTarget = readAdapterExecutionTarget({
     executionTarget: ctx.executionTarget,
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
+  // An agent can ask for its `pi` command to run inside a herdr server pane
+  // (so in-flight runs survive Paperclip restarts) via
+  // `adapterConfig.execution = {supervisor: "herdr", ...}`. The herdr config
+  // wins over the environment-resolved target. herdr runs same-host (kind
+  // stays "local"), so the sessions dir, skills injection, and model probe all
+  // keep local semantics — only process ownership changes.
+  const executionConfig = parseObject(config.execution);
+  if (executionConfig.supervisor === "herdr") {
+    executionTarget = {
+      kind: "local",
+      supervisor: "herdr",
+      environmentId: null,
+      leaseId: null,
+      labelPrefix: asString(executionConfig.labelPrefix, "") || null,
+      cliTimeoutMs: typeof executionConfig.cliTimeoutMs === "number" ? executionConfig.cliTimeoutMs : null,
+    };
+    await onLog("stdout", "[paperclip] Executing under herdr supervision (pane-attached).\n");
+  }
   const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
 
   const promptTemplate = asString(
@@ -845,7 +865,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
             ...(workspaceId ? { workspaceId } : {}),
             ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
             ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
-            ...(executionTargetIsRemote
+            ...(executionTargetIsRemote || adapterExecutionTargetUsesHerdr(runtimeExecutionTarget)
               ? {
                   remoteExecution: adapterExecutionTargetSessionIdentity(runtimeExecutionTarget),
                 }

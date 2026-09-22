@@ -162,6 +162,29 @@ export async function testEnvironment(
     }
   }
 
+  // An agent configured with `adapterConfig.execution.supervisor: "herdr"`
+  // runs its commands through the herdr CLI on this host, so the env test
+  // must surface a missing `herdr` binary before a real run hits it.
+  const executionConfig = parseObject(config.execution);
+  if (executionConfig.supervisor === "herdr") {
+    try {
+      await ensureAdapterExecutionTargetCommandResolvable("herdr", null, cwd, runtimeEnv);
+      checks.push({
+        code: "pi_herdr_cli_resolvable",
+        level: "info",
+        message: "herdr supervision requested; the `herdr` CLI is available in PATH.",
+      });
+    } catch (err) {
+      checks.push({
+        code: "pi_herdr_cli_unresolvable",
+        level: "error",
+        message: "Agent is configured for herdr supervision, but the `herdr` CLI is not available in PATH.",
+        detail: err instanceof Error ? err.message : String(err),
+        hint: "Install herdr (https://herdr.dev) or remove `supervisor: \"herdr\"` from adapterConfig.execution.",
+      });
+    }
+  }
+
   const canRunProbe =
     checks.every((check) => check.code !== "pi_cwd_invalid" && check.code !== "pi_command_unresolvable");
 
