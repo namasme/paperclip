@@ -1,6 +1,6 @@
 import { and, eq, or, sql } from "drizzle-orm";
 import { agents, agentApiKeys, agentRuntimeState, agentTaskSessions, agentWakeupRequests, activityLog,
-  budgetReservations, heartbeatRunEvents, heartbeatRuns, issueExecutionDecisions, issues, issueComments,
+  budgetPolicies, budgetReservations, heartbeatRunEvents, heartbeatRuns, issueExecutionDecisions, issues, issueComments,
   caseHandoffs, principalPermissionGrants, type Db } from "@paperclipai/db";
 import { conflict } from "../errors.js";
 import { issueThreadInteractionService } from "./issue-thread-interactions.js";
@@ -46,6 +46,15 @@ export async function deleteAgentDependencies(tx: Db, companyId: string, id: str
   await tx.delete(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, id));
   await tx.delete(agentApiKeys).where(eq(agentApiKeys.agentId, id));
   await tx.delete(agentRuntimeState).where(eq(agentRuntimeState.agentId, id));
+  // Agent-scoped budget policies reference agents via (scopeType='agent',
+  // scopeId) rather than a dedicated agentId column, so they are missing from
+  // the cascade list above and would be orphaned after deletion. Upstream
+  // creates them at hire (setAgentBudget), so the leak is live (STU-12 re-land).
+  await tx.delete(budgetPolicies).where(and(
+    eq(budgetPolicies.companyId, companyId),
+    eq(budgetPolicies.scopeType, "agent"),
+    eq(budgetPolicies.scopeId, id),
+  ));
   await tx.delete(principalPermissionGrants).where(and(
     eq(principalPermissionGrants.companyId, companyId),
     eq(principalPermissionGrants.principalType, "agent"),
