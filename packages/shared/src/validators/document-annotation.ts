@@ -38,9 +38,33 @@ export const documentAnnotationTextPositionSelectorSchema = z.object({
   }
 });
 
+export const documentAnnotationDomRangeSelectorSchema = z
+  .object({
+    startPath: z.array(z.number().int().nonnegative()).min(1).max(64),
+    startOffset: z.number().int().nonnegative(),
+    endPath: z.array(z.number().int().nonnegative()).min(1).max(64),
+    endOffset: z.number().int().nonnegative(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.endOffset < value.startOffset && sameNode(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "endOffset must not precede startOffset on the same text node",
+        path: ["endOffset"],
+      });
+    }
+    function sameNode(v: typeof value) {
+      return v.startPath.length === v.endPath.length && v.startPath.every((p, i) => p === v.endPath[i]);
+    }
+  });
+
 export const documentAnnotationAnchorSelectorSchema = z.object({
   quote: documentAnnotationTextQuoteSelectorSchema,
   position: documentAnnotationTextPositionSelectorSchema,
+  // Exact DOM anchoring (RangeSelector pattern). Optional + nullable so
+  // pre-existing selectors validate unchanged (STU-80).
+  range: documentAnnotationDomRangeSelectorSchema.nullable().optional(),
 }).strict();
 
 export const createDocumentAnnotationThreadSchema = z.object({

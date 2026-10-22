@@ -334,6 +334,45 @@ describe("document annotation routes", () => {
     }));
   });
 
+  it("creates annotation threads carrying the captured DOM range selector and passes it through (STU-80)", async () => {
+    mockIssueService.getById.mockResolvedValue({
+      id: issueId,
+      companyId,
+      title: "Annotation API",
+      status: "todo",
+      assigneeAgentId: "99999999-9999-4999-8999-999999999999",
+    });
+    mockAnnotationService.createThread.mockResolvedValue({ ...annotationThread, comments: [annotationComment] });
+
+    const selectorWithRange = {
+      ...annotationThread.anchorSelector,
+      range: {
+        startPath: [2, 1, 0],
+        startOffset: 41,
+        endPath: [2, 1, 0],
+        endOffset: 42,
+      },
+    };
+
+    const res = await request(await createApp())
+      .post(`/api/issues/${issueId}/documents/plan/annotations`)
+      .send({
+        baseRevisionId: documentPayload.latestRevisionId,
+        baseRevisionNumber: 1,
+        selector: selectorWithRange,
+        body: "This occurrence, not the first match",
+      })
+      .expect(201);
+
+    expect(res.body.id).toBe(annotationThread.id);
+    expect(mockAnnotationService.createThread).toHaveBeenCalledWith(
+      issueId,
+      "plan",
+      expect.objectContaining({ selector: selectorWithRange }),
+      expect.anything(),
+    );
+  });
+
   it("creates annotation threads, syncs references, logs activity, and does not wake the assignee", async () => {
     mockIssueService.getById.mockResolvedValue({
       id: issueId,
