@@ -4,6 +4,25 @@ import { asString, runChildProcess } from "@paperclipai/adapter-utils/server-uti
 
 const MODELS_CACHE_TTL_MS = 60_000;
 
+// The `pi --list-models` probe is a full pi startup (~6.6s healthy, sometimes
+// much slower when several agent sessions start concurrently). A hard 20s
+// ceiling with no retry turned transient startup contention into fatal
+// `adapter_failed` runs and a terminal-run-recovery churn (STU-93), so the
+// probe now gets a generous ceiling plus one retry with backoff. The env
+// overrides exist for tests and operational tuning without a rebuild.
+const MODELS_PROBE_TIMEOUT_SEC = 45;
+const MODELS_PROBE_RETRY_DELAY_MS = 3_000;
+const MODELS_PROBE_MAX_ATTEMPTS = 2;
+
+function positiveIntEnvOverride(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const value = Number(raw.trim());
+    if (Number.isFinite(value) && value > 0) return Math.floor(value);
+  }
+  return fallback;
+}
+
 function firstNonEmptyLine(text: string): string {
   return (
     text
@@ -63,7 +82,13 @@ function sortModels(models: AdapterModel[]): AdapterModel[] {
   );
 }
 
-function resolvePiCommand(input: unknown): string {
+// Command precedence, shared by the run path, the environment test, and the
+// models route: explicit adapterConfig.command > PAPERCLIP_PI_COMMAND env >
+// "pi". The env override used to be reachable only from the /models route
+// because execute.ts/test.ts resolved `asString(config.command, "pi")` first
+// and passed the always-non-empty result down — freezing out the env var on
+// every path that matters (STU-93).
+export function resolvePiCommand(input: unknown): string {
   const envOverride =
     typeof process.env.PAPERCLIP_PI_COMMAND === "string" &&
     process.env.PAPERCLIP_PI_COMMAND.trim().length > 0
@@ -110,30 +135,55 @@ export async function discoverPiModels(input: {
   const env = normalizeEnv(input.env);
   const runtimeEnv = normalizeEnv({ ...process.env, ...env });
 
-  const result = await runChildProcess(
-    `pi-models-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    command,
-    ["--list-models"],
-    {
-      cwd,
-      env: runtimeEnv,
-      timeoutSec: 20,
-      graceSec: 3,
-      onLog: async () => {},
-    },
+  const timeoutSec = positiveIntEnvOverride(
+    "PAPERCLIP_PI_MODELS_TIMEOUT_SEC",
+    MODELS_PROBE_TIMEOUT_SEC,
+  );
+  const retryDelayMs = positiveIntEnvOverride(
+    "PAPERCLIP_PI_MODELS_RETRY_DELAY_MS",
+    MODELS_PROBE_RETRY_DELAY_MS,
   );
 
-  if (result.timedOut) {
-    throw new Error("`pi --list-models` timed out.");
-  }
-  if ((result.exitCode ?? 1) !== 0) {
-    const detail = firstNonEmptyLine(result.stderr) || firstNonEmptyLine(result.stdout);
-    throw new Error(detail ? `\`pi --list-models\` failed: ${detail}` : "`pi --list-models` failed.");
+  let timedOut = false;
+  for (let attempt = 1; attempt <= MODELS_PROBE_MAX_ATTEMPTS; attempt++) {
+    if (attempt > 1) {
+      // Back off briefly before the retry so a concurrent pi startup storm
+      // has a moment to clear instead of piling one more probe onto it.
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+
+    const result = await runChildProcess(
+      `pi-models-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      command,
+      ["--list-models"],
+      {
+        cwd,
+        env: runtimeEnv,
+        timeoutSec,
+        graceSec: 3,
+        onLog: async () => {},
+      },
+    );
+
+    if (result.timedOut) {
+      timedOut = true;
+      continue;
+    }
+    if ((result.exitCode ?? 1) !== 0) {
+      const detail = firstNonEmptyLine(result.stderr) || firstNonEmptyLine(result.stdout);
+      throw new Error(detail ? `\`pi --list-models\` failed: ${detail}` : "`pi --list-models` failed.");
+    }
+
+    // Pi outputs model list to stderr, but fall back to stdout for older versions
+    const output = result.stderr || result.stdout;
+    return sortModels(dedupeModels(parseModelsOutput(output)));
   }
 
-  // Pi outputs model list to stderr, but fall back to stdout for older versions
-  const output = result.stderr || result.stdout;
-  return sortModels(dedupeModels(parseModelsOutput(output)));
+  if (timedOut) {
+    throw new Error("`pi --list-models` timed out.");
+  }
+  throw new Error("`pi --list-models` failed."); // unreachable: loop always returns or throws
+
 }
 
 function normalizeEnv(input: unknown): Record<string, string> {
