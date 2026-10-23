@@ -225,16 +225,6 @@ export function IssueDocumentAnnotations({
       selectedText: thread.selectedText,
       status: thread.status,
       anchorState: thread.anchorState,
-      // Stored anchor position: lets the highlight layer resolve the anchored
-      // occurrence of a repeated fragment instead of the first match (STU-80).
-      normalizedStart: thread.normalizedStart,
-      // Stored context around the anchored fragment — the primary
-      // disambiguator; position ratios skew with container chrome text
-      // (STU-80 follow-up).
-      prefixText: thread.prefixText,
-      suffixText: thread.suffixText,
-      // Exact DOM anchoring stored at creation — primary resolution path (STU-80).
-      anchorRange: thread.anchorSelector?.range ?? null,
     })),
     [allThreads],
   );
@@ -322,11 +312,6 @@ export function IssueDocumentAnnotations({
             hideResolved
             captureSelectionRequestId={captureSelectionRequestId}
             pendingHighlightText={composerAnchor?.selectedText ?? null}
-            pendingHighlightNormalizedStart={composerAnchor?.selector.position.normalizedStart ?? null}
-            pendingHighlightContext={composerAnchor
-              ? { prefix: composerAnchor.selector.quote.prefix, suffix: composerAnchor.selector.quote.suffix }
-              : null}
-            pendingHighlightRange={composerAnchor?.selector.range ?? null}
           />
         ) : null}
         {showPopover && popoverAnchorRect ? (

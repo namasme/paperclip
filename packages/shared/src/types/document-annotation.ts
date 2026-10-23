@@ -40,32 +40,9 @@ export interface DocumentAnnotationTextPositionSelector {
   markdownEnd: number;
 }
 
-/**
- * Exact DOM anchoring for the rendered markdown (W3C Web Annotation
- * RangeSelector pattern, as used by hypothes.is/annotator.js): child-index
- * paths from the rendered `.paperclip-markdown` root to the start/end text
- * nodes, plus the offsets within those text nodes. Resolves to the exact
- * highlighted range with no text search — quote/position/context selectors
- * remain the fallback for when the DOM shape changes (document revision,
- * missing node). Paths are `childNodes` indexes (root excluded) and are only
- * valid while the rendered tree keeps the same shape (STU-80).
- */
-export interface DocumentAnnotationDomRangeSelector {
-  startPath: number[];
-  startOffset: number;
-  endPath: number[];
-  endOffset: number;
-}
-
 export interface DocumentAnnotationAnchorSelector {
   quote: DocumentAnnotationTextQuoteSelector;
   position: DocumentAnnotationTextPositionSelector;
-  /**
-   * Captured at creation time from the live selection. Dropped on document
-   * revision remaps (the DOM shape changes, so the paths no longer apply).
-   * Optional for backward compatibility with pre-existing selectors.
-   */
-  range?: DocumentAnnotationDomRangeSelector | null;
 }
 
 export interface DocumentAnnotationAnchorSnapshot {
