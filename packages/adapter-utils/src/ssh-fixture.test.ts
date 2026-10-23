@@ -31,17 +31,6 @@ const UNREACHABLE_SSH_SPEC = {
   knownHosts: null,
   strictHostKeyChecking: false,
 } as const;
-// Host git config (e.g. DataDog's managed config on dev runners: SSH commit
-// signing with commit.gpgSign=true) leaks through into fixture-spawned sshd
-// sessions because sshd's default AcceptEnv only forwards LANG/LC_*, so the
-// suite's lane-level GIT_CONFIG_GLOBAL never reaches the remote side. These
-// commits are content-fixture plumbing, not signature tests: disable signing
-// explicitly per remote call so the fixture is independent of host git
-// policy. (Local patch, pc-pipe: runner neutrality for gate runs.)
-const REMOTE_GIT_COMMIT_ENV = {
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_SYSTEM: "/dev/null",
-} as const;
 let sshEnvLabUnsupportedReason: string | null = null;
 
 // One entry per fixture root directory, registered at creation time so
@@ -93,12 +82,8 @@ async function drainFixtureTeardowns(): Promise<void> {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  // Same host-config neutrality as the remote calls: fixture commits are
-  // content plumbing, never signature tests, and the runner's global git
-  // config may force SSH signing (needing an agent socket the test env
-  // does not have).
-  return await new Promise<string>((resolve, reject) => {
-    execFile("git", ["-C", cwd, "-c", "commit.gpgsign=false", ...args], (error, stdout, stderr) => {
+  return await new Promise((resolve, reject) => {
+    execFile("git", ["-C", cwd, ...args], (error, stdout, stderr) => {
       if (error) {
         reject(new Error((stderr || stdout || error.message).trim()));
         return;
@@ -845,7 +830,7 @@ describe("ssh env-lab fixture", () => {
     await runSshCommand(
       config,
       `cd ${JSON.stringify(started.workspaceDir)} && git config user.name "Paperclip SSH" && git config user.email "ssh@paperclip.dev" && git add tracked.txt untracked.txt && git commit -m "remote update" >/dev/null && printf "remote dirty\\n" > tracked.txt && printf "remote extra\\n" > remote-only.txt`,
-      { timeoutMs: 30_000, maxBuffer: 256 * 1024, env: { ...REMOTE_GIT_COMMIT_ENV } },
+      { timeoutMs: 30_000, maxBuffer: 256 * 1024 },
     );
 
     await restoreWorkspaceFromSshExecution({
@@ -1204,7 +1189,7 @@ describe("ssh env-lab fixture", () => {
     await runSshCommand(
       config,
       `cd ${JSON.stringify(prepared.workspaceRemoteDir)} && git config user.name "Paperclip SSH" && git config user.email "ssh@paperclip.dev" && printf "committed\\n" > tracked.txt && git add tracked.txt && git commit -m "remote update" >/dev/null && printf "dirty remote\\n" > tracked.txt`,
-      { timeoutMs: 30_000, maxBuffer: 256 * 1024, env: { ...REMOTE_GIT_COMMIT_ENV } },
+      { timeoutMs: 30_000, maxBuffer: 256 * 1024 },
     );
 
     await prepared.restoreWorkspace();
@@ -1259,7 +1244,7 @@ describe("ssh env-lab fixture", () => {
     await runSshCommand(
       config,
       `cd ${JSON.stringify(prepared.workspaceRemoteDir)} && git config user.name "Paperclip SSH" && git config user.email "ssh@paperclip.dev" && printf "deliverable\\n" > tracked.txt && git add tracked.txt && git commit -m "remote-only commit" >/dev/null`,
-      { timeoutMs: 30_000, maxBuffer: 256 * 1024, env: { ...REMOTE_GIT_COMMIT_ENV } },
+      { timeoutMs: 30_000, maxBuffer: 256 * 1024 },
     );
 
     await prepared.restoreWorkspace();
@@ -1312,12 +1297,12 @@ describe("ssh env-lab fixture", () => {
     await runSshCommand(
       config,
       `cd ${JSON.stringify(preparedA.workspaceRemoteDir)} && git config user.name "Paperclip SSH" && git config user.email "ssh@paperclip.dev" && printf "from run a\\n" > run-a.txt && git add run-a.txt && git commit -m "remote update a" >/dev/null`,
-      { timeoutMs: 30_000, maxBuffer: 256 * 1024, env: { ...REMOTE_GIT_COMMIT_ENV } },
+      { timeoutMs: 30_000, maxBuffer: 256 * 1024 },
     );
     await runSshCommand(
       config,
       `cd ${JSON.stringify(preparedB.workspaceRemoteDir)} && git config user.name "Paperclip SSH" && git config user.email "ssh@paperclip.dev" && printf "from run b\\n" > run-b.txt && git add run-b.txt && git commit -m "remote update b" >/dev/null`,
-      { timeoutMs: 30_000, maxBuffer: 256 * 1024, env: { ...REMOTE_GIT_COMMIT_ENV } },
+      { timeoutMs: 30_000, maxBuffer: 256 * 1024 },
     );
 
     await Promise.all([
