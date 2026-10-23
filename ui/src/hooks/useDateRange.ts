@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-export type DatePreset = "mtd" | "7d" | "30d" | "ytd" | "all" | "custom";
+export type DatePreset = "24h" | "mtd" | "7d" | "30d" | "ytd" | "all" | "custom";
 
 export const PRESET_LABELS: Record<DatePreset, string> = {
+  "24h": "24 Hours",
   mtd: "Month to Date",
   "7d": "7 Days",
   "30d": "30 Days",
@@ -11,15 +12,20 @@ export const PRESET_LABELS: Record<DatePreset, string> = {
   custom: "Custom",
 };
 
-export const PRESET_KEYS: DatePreset[] = ["mtd", "7d", "30d", "ytd", "all", "custom"];
+export const PRESET_KEYS: DatePreset[] = ["24h", "mtd", "7d", "30d", "ytd", "all", "custom"];
 
 // note: computeRange is called inside a useMemo that re-evaluates once per minute
-// (driven by minuteTick). this means sliding windows (7d, 30d) advance their upper
+// (driven by minuteTick). this means sliding windows (24h, 7d, 30d) advance their upper
 // bound at most once per minute — acceptable for a cost dashboard.
 export function computeRange(preset: DatePreset): { from: string; to: string } {
   const now = new Date();
   const to = now.toISOString();
   switch (preset) {
+    case "24h": {
+      // rolling 24-hour window: "costs incurred in the last 24h"
+      const d = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      return { from: d.toISOString(), to };
+    }
     case "mtd": {
       const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
       return { from: d.toISOString(), to };
@@ -65,7 +71,7 @@ export interface UseDateRangeResult {
 }
 
 export function useDateRange(): UseDateRangeResult {
-  const [preset, setPreset] = useState<DatePreset>("mtd");
+  const [preset, setPreset] = useState<DatePreset>("24h");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
 

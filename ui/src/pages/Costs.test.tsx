@@ -358,6 +358,10 @@ describe("Shared Costs surfaces", () => {
     root = createRoot(container);
     await act(async () => root.render(<MemoryRouter><QueryClientProvider client={queryClient}><Costs /></QueryClientProvider></MemoryRouter>));
     const budgetCard = () => [...container.querySelectorAll("div")].find(node => node.textContent === "Budget")?.closest('[data-slot="card"]');
+    // monthly-budget comparisons render only in the month-to-date view; select it
+    // explicitly rather than relying on the page's default preset (STU-64 made
+    // the rolling 24h window the default).
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Month to Date")!.click());
     await act(async () => { await vi.waitFor(() => expect(budgetCard()?.textContent).toContain("20%")); });
     expect(budgetCard()?.textContent).toContain("$2.00 of $10.00 this month");
     costsApiMocks.summary.mockResolvedValue({ spendCents: 12000, budgetCents: 1000, utilizationPercent: 1200, pricingComplete: true });
@@ -389,6 +393,10 @@ describe("Shared Costs surfaces", () => {
       ]);
       root = createRoot(container);
       await act(async () => root.render(<MemoryRouter><QueryClientProvider client={queryClient}><Costs {...props} initialTab="providers" /></QueryClientProvider></MemoryRouter>));
+      // provider-vs-budget bars render only in the month-to-date view; select it
+      // explicitly rather than relying on the page's default preset (STU-64 made
+      // the rolling 24h window the default).
+      await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "Month to Date")!.click());
       await act(async () => { await vi.waitFor(() => expect(container.querySelectorAll('[aria-label^="Period spend:"]')).toHaveLength(2)); });
       const bar = (percent: number) => container.querySelector(`[aria-label="Period spend: ${percent}%"]`)!.parentElement!;
       expect(bar(10).querySelector(".bg-destructive")).toBeNull();
