@@ -1029,6 +1029,7 @@ export type {
   DocumentAnnotationAnchorRemapSnapshot,
   DocumentAnnotationAnchorSelector,
   DocumentAnnotationAnchorSnapshot,
+  DocumentAnnotationDomRangeSelector,
   DocumentAnnotationComment,
   DocumentAnnotationTextPositionSelector,
   DocumentAnnotationTextQuoteSelector,
