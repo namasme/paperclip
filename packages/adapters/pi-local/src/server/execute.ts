@@ -692,18 +692,6 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       return notes;
     })();
 
-    // Linux caps a single argv/env string at MAX_ARG_STRLEN (128 KiB); macOS
-    // has no per-string limit. A wake context (issue + all comments + task
-    // markdown) regularly exceeds 128 KiB — on Linux hosts the positional
-    // prompt then fails the spawn outright with E2BIG before pi can run
-    // (observed on the Linux runner 2026-10-24: 250 KiB comment-thread wake
-    // -> `spawn E2BIG` -> adapter_failed, empty run log). pi's `-p` mode reads
-    // the prompt from stdin when no positional is given, so oversize prompts
-    // travel via stdin instead; argv keeps small prompts byte-identical to
-    // the historical invocation.
-    const PROMPT_ARGV_SAFE_BYTES = 100 * 1024;
-    const promptViaStdin = (prompt: string): boolean => prompt.length > PROMPT_ARGV_SAFE_BYTES;
-
     const buildArgs = (sessionFile: string, userPrompt: string): string[] => {
       const args: string[] = [];
 
@@ -725,13 +713,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       if (extraArgs.length > 0) args.push(...extraArgs);
       args.push("--extension", attributionExtensionPath);
 
-      // Add the user prompt as the last argument — unless it would exceed the
-      // host's per-string argv limit (see PROMPT_ARGV_SAFE_BYTES above): then
-      // the prompt travels via stdin and no positional is passed (pi's -p
-      // reads stdin when no positional prompt is present).
-      if (!promptViaStdin(userPrompt)) {
-        args.push(userPrompt);
-      }
+      // Add the user prompt as the last argument
+      args.push(userPrompt);
 
       return args;
     };
@@ -828,10 +811,6 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         onProcessStopped: providerStop.beginInvocation(),
         cwd,
         env: executionTargetIsRemote ? env : runtimeEnv,
-        // Oversize prompts travel via stdin (see PROMPT_ARGV_SAFE_BYTES):
-        // every transport (local, ssh, sandbox) accepts stdin, and pi's -p
-        // mode consumes it as the prompt when no positional is present.
-        stdin: promptViaStdin(userPrompt) ? userPrompt : undefined,
         timeoutSec,
         graceSec,
         onSpawn,
