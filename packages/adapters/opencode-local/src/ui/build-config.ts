@@ -1,11 +1,4 @@
-import { buildAdapterEnvConfig, type CreateConfigValues } from "@paperclipai/adapter-utils";
-
-function parseCommaArgs(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
+import { buildAdapterEnvConfig, parseArgList, type CreateConfigValues } from "@paperclipai/adapter-utils";
 
 export function buildOpenCodeLocalConfig(v: CreateConfigValues): Record<string, unknown> {
   const ac: Record<string, unknown> = {};
@@ -21,6 +14,6 @@ export function buildOpenCodeLocalConfig(v: CreateConfigValues): Record<string, 
   const env = buildAdapterEnvConfig(v.envBindings, v.envVars);
   if (Object.keys(env).length > 0) ac.env = env;
   if (v.command) ac.command = v.command;
-  if (v.extraArgs) ac.extraArgs = parseCommaArgs(v.extraArgs);
+  if (v.extraArgs) ac.extraArgs = parseArgList(v.extraArgs);
   return ac;
 }

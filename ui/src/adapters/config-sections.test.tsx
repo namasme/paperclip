@@ -145,7 +145,12 @@ describe("adapter configuration sections", () => {
       config,
     );
     expect(advanced).toContain('value="node"');
-    expect(advanced).toContain('value="worker.js, --quiet"');
+    expect(advanced).toContain('data-testid="process-args-input"');
+    // Args render as a textarea seeded with the stored items; the preview
+    // chips show exactly what will be stored.
+    expect(advanced).toContain(">worker.js, --quiet</textarea>");
+    expect(advanced).toContain(">worker.js</code>");
+    expect(advanced).toContain(">--quiet</code>");
   });
 
   it.each([

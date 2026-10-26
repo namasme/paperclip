@@ -1,23 +1,5 @@
-import {
-  buildAdapterEnvConfig,
-  isPaperclipRunnerProvider,
-  normalizeLegacyRunnerProvider,
-  resolvePaperclipRunnerModel,
-  resolvePaperclipRunnerIdleTimeoutMs,
-  resolvePaperclipRunnerPermissionMode,
-  resolvePaperclipRunnerCursorMode,
-  resolvePaperclipRunnerPiThinkingLevel,
-  PAPERCLIP_RUNNER_ACPX_PROFILES,
-  type CreateConfigValues,
-} from "@paperclipai/adapter-utils";
+import { buildAdapterEnvConfig, isPaperclipRunnerProvider, normalizeLegacyRunnerProvider, resolvePaperclipRunnerModel, resolvePaperclipRunnerIdleTimeoutMs, resolvePaperclipRunnerPermissionMode, resolvePaperclipRunnerCursorMode, resolvePaperclipRunnerPiThinkingLevel, PAPERCLIP_RUNNER_ACPX_PROFILES, parseArgList, type CreateConfigValues } from "@paperclipai/adapter-utils";
 import { DEFAULT_CODEX_LOCAL_BYPASS_APPROVALS_AND_SANDBOX } from "../index.js";
-
-function parseCommaArgs(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
 
 function parseJsonObject(text: string): Record<string, unknown> | null {
   const trimmed = text.trim();
@@ -68,7 +50,7 @@ export function buildCodexLocalConfig(v: CreateConfigValues): Record<string, unk
     ac.workspaceRuntime = runtimeServices;
   }
   if (v.command) ac.command = v.command;
-  if (v.extraArgs) ac.extraArgs = parseCommaArgs(v.extraArgs);
+  if (v.extraArgs) ac.extraArgs = parseArgList(v.extraArgs);
   return ac;
 }
 

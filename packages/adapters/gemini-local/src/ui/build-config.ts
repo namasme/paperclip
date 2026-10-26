@@ -1,12 +1,5 @@
-import { buildAdapterEnvConfig, type CreateConfigValues } from "@paperclipai/adapter-utils";
+import { buildAdapterEnvConfig, parseArgList, type CreateConfigValues } from "@paperclipai/adapter-utils";
 import { DEFAULT_GEMINI_LOCAL_MODEL } from "../index.js";
-
-function parseCommaArgs(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
 
 export function buildGeminiLocalConfig(v: CreateConfigValues): Record<string, unknown> {
   const ac: Record<string, unknown> = {};
@@ -28,6 +21,6 @@ export function buildGeminiLocalConfig(v: CreateConfigValues): Record<string, un
   ac.sandbox = !v.dangerouslyBypassSandbox;
 
   if (v.command) ac.command = v.command;
-  if (v.extraArgs) ac.extraArgs = parseCommaArgs(v.extraArgs);
+  if (v.extraArgs) ac.extraArgs = parseArgList(v.extraArgs);
   return ac;
 }

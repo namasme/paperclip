@@ -1,4 +1,5 @@
 import { schemaFieldSection } from "./config-sections";
+import { parseArgList } from "../lib/parse-arg-list";
 import { useState, useEffect, useRef, useCallback } from "react";
 
 import type { AdapterConfigSchema, ConfigFieldSchema, CreateConfigValues } from "@paperclipai/adapter-utils";
@@ -539,9 +540,7 @@ export function buildSchemaAdapterConfig(
   if (values.thinkingEffort) ac.thinkingEffort = values.thinkingEffort;
 
   if (values.extraArgs) {
-    ac.extraArgs = values.extraArgs
-      .split(/\s+/)
-      .filter(Boolean);
+    ac.extraArgs = parseArgList(values.extraArgs);
   }
 
   if (values.adapterSchemaValues) {

@@ -1,11 +1,4 @@
-import { buildAdapterEnvConfig, type CreateConfigValues } from "@paperclipai/adapter-utils";
-
-function parseCommaArgs(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
+import { buildAdapterEnvConfig, parseArgList, type CreateConfigValues } from "@paperclipai/adapter-utils";
 
 function parseJsonObject(text: string): Record<string, unknown> | null {
   const trimmed = text.trim();
@@ -63,6 +56,6 @@ export function buildClaudeLocalConfig(v: CreateConfigValues): Record<string, un
     ac.workspaceRuntime = runtimeServices;
   }
   if (v.command) ac.command = v.command;
-  if (v.extraArgs) ac.extraArgs = parseCommaArgs(v.extraArgs);
+  if (v.extraArgs) ac.extraArgs = parseArgList(v.extraArgs);
   return ac;
 }

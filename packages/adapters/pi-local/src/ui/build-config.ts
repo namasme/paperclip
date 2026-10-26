@@ -1,4 +1,4 @@
-import { buildAdapterEnvConfig, type CreateConfigValues } from "@paperclipai/adapter-utils";
+import { buildAdapterEnvConfig, parseArgList, type CreateConfigValues } from "@paperclipai/adapter-utils";
 
 export function buildPiLocalConfig(v: CreateConfigValues): Record<string, unknown> {
   const ac: Record<string, unknown> = {};
@@ -14,8 +14,8 @@ export function buildPiLocalConfig(v: CreateConfigValues): Record<string, unknow
   const env = buildAdapterEnvConfig(v.envBindings, v.envVars);
   if (Object.keys(env).length > 0) ac.env = env;
   if (v.command) ac.command = v.command;
-  if (v.extraArgs) ac.extraArgs = v.extraArgs;
-  if (v.args) ac.args = v.args;
+  if (v.extraArgs) ac.extraArgs = parseArgList(v.extraArgs);
+  if (v.args) ac.args = parseArgList(v.args);
 
   return ac;
 }

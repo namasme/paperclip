@@ -10,7 +10,7 @@
  * ~/.hermes/config.yaml at runtime.
  */
 
-import type { CreateConfigValues } from "@paperclipai/adapter-utils";
+import { parseArgList, type CreateConfigValues } from "@paperclipai/adapter-utils";
 
 import {
   DEFAULT_TIMEOUT_SEC,
@@ -66,7 +66,7 @@ export function buildHermesConfig(
 
   // Extra CLI arguments
   if (v.extraArgs) {
-    ac.extraArgs = v.extraArgs.split(/\s+/).filter(Boolean);
+    ac.extraArgs = parseArgList(v.extraArgs);
   }
 
   // Thinking/reasoning effort

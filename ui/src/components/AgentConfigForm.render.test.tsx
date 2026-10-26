@@ -272,6 +272,12 @@ function setInputValue(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  setter?.call(textarea, value);
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 function daytonaEnvironments() {
   return [
     makeEnvironment({ id: "local-1", name: "Local", driver: "local" }),
@@ -956,6 +962,42 @@ describe("AgentConfigForm environment selector", () => {
     await flushReact();
     expect(dirty).toHaveBeenLastCalledWith(false);
     expect(result.container.querySelector('input[aria-label="Variable name"]')).toBeNull();
+  });
+
+  it("saves Pi extra args entered as a JSON string array with commas intact", async () => {
+    const result = await renderForm([], { adapterType: "pi_local", adapterConfig: { model: "openrouter/anthropic/claude-sonnet-4.6" } });
+    roots.push(result.root);
+    await clickByText(result.container, "Advanced");
+    const textarea = result.container.querySelector<HTMLTextAreaElement>('textarea[data-testid="extra-args-input"]')!;
+    expect(textarea).toBeTruthy();
+    await act(async () => setTextareaValue(textarea, '["--tools", "read,bash,edit,write,grep,find,ls,subagent"]'));
+    const chips = Array.from(result.container.querySelectorAll('[data-testid="arg-list-item"]')).map((chip) => chip.textContent ?? "");
+    expect(chips).toEqual(["--tools", "read,bash,edit,write,grep,find,ls,subagent"]);
+    await act(async () => {
+      // React's onBlur listens to the bubbling focusout event.
+      textarea.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    await flushReact();
+    const save = [...result.container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Save")!;
+    await act(async () => save.click());
+    expect(result.onSave).toHaveBeenCalledWith(expect.objectContaining({
+      adapterConfig: expect.objectContaining({
+        extraArgs: ["--tools", "read,bash,edit,write,grep,find,ls,subagent"],
+      }),
+    }));
+  });
+
+  it("seeds stored comma-containing extra args as a JSON array so re-saving cannot mangle them", async () => {
+    const result = await renderForm([], {
+      adapterType: "pi_local",
+      adapterConfig: { extraArgs: ["--tools", "read,bash,edit"] },
+    });
+    roots.push(result.root);
+    await clickByText(result.container, "Advanced");
+    const textarea = result.container.querySelector<HTMLTextAreaElement>('textarea[data-testid="extra-args-input"]')!;
+    expect(textarea.value).toBe('["--tools","read,bash,edit"]');
+    const chips = Array.from(result.container.querySelectorAll('[data-testid="arg-list-item"]')).map((chip) => chip.textContent ?? "");
+    expect(chips).toEqual(["--tools", "read,bash,edit"]);
   });
 
   it("reads and saves Pi thinking effort using the Pi runtime key", async () => {

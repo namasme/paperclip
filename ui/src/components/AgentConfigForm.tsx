@@ -63,6 +63,7 @@ import {
 } from "../lib/adapter-test-environment";
 import { environmentDisplayLabel } from "../lib/managed-sandbox-environment";
 import { adapterCuratesModelOrder, extractModelName, extractProviderId } from "../lib/model-utils";
+import { parseArgList, formatArgList } from "../lib/parse-arg-list";
 import { queryKeys } from "../lib/queryKeys";
 import { useCompany } from "../context/CompanyContext";
 import {
@@ -72,6 +73,7 @@ import {
   CollapsibleSection,
   DraftInput,
   DraftNumberInput,
+  DraftArgListInput,
   help,
   adapterLabels,
 } from "./agent-config-primitives";
@@ -260,22 +262,6 @@ export function subtractPersistedOverlay(
 /* ---- Shared input class ---- */
 const inputClass =
   "w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-muted-foreground/40";
-
-function parseCommaArgs(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function formatArgList(value: unknown): string {
-  if (Array.isArray(value)) {
-    return value
-      .filter((item): item is string => typeof item === "string")
-      .join(", ");
-  }
-  return typeof value === "string" ? value : "";
-}
 
 const openCodeThinkingEffortOptions = [
   { id: "", label: "Auto" },
@@ -1985,8 +1971,8 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                 </Field>
               )}
 
-              <Field label="Extra args (comma-separated)" hint={help.extraArgs}>
-                <DraftInput
+              <Field label="Extra args" hint={help.extraArgs}>
+                <DraftArgListInput
                   value={
                     isCreate
                       ? val!.extraArgs
@@ -1995,10 +1981,10 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                   onCommit={(v) =>
                     isCreate
                       ? set!({ extraArgs: v })
-                      : mark("adapterConfig", "extraArgs", v?.trim() ? parseCommaArgs(v) : null)
+                      : mark("adapterConfig", "extraArgs", v?.trim() ? parseArgList(v) : null)
                   }
-                  className={inputClass}
-                  placeholder="e.g. --verbose, --foo=bar"
+                  testId="extra-args-input"
+                  placeholder={'e.g. --verbose, --foo=bar — or ["--tools", "read,bash"], or one per line'}
                 />
               </Field>
 

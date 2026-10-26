@@ -1,12 +1,5 @@
-import type { CreateConfigValues } from "@paperclipai/adapter-utils";
+import { parseArgList, type CreateConfigValues } from "@paperclipai/adapter-utils";
 import { DEFAULT_KIMI_LOCAL_MODEL } from "../index.js";
-
-function parseCommaArgs(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
 
 function parseEnvVars(text: string): Record<string, string> {
   const env: Record<string, string> = {};
@@ -68,6 +61,6 @@ export function buildKimiLocalConfig(v: CreateConfigValues): Record<string, unkn
   if (Object.keys(env).length > 0) ac.env = env;
 
   if (v.command) ac.command = v.command;
-  if (v.extraArgs) ac.extraArgs = parseCommaArgs(v.extraArgs);
+  if (v.extraArgs) ac.extraArgs = parseArgList(v.extraArgs);
   return ac;
 }
