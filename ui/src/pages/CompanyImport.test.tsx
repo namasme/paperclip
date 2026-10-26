@@ -1442,10 +1442,10 @@ describe("CompanyImport", () => {
     await clickButton(text => text === "Preview import");
     await clickButton(text => text.includes("configure adapter"));
     await clickButton(text => text.includes("Advanced"));
-    const input = container.querySelector<HTMLTextAreaElement>('textarea[data-testid="extra-args-input"]');
+    const input = container.querySelector<HTMLInputElement>('input[placeholder="e.g. --verbose, --foo=bar"]');
     expect(input).toBeTruthy();
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
       setter.call(input!, "--verbose");
       input!.dispatchEvent(new Event("input", { bubbles: true }));
     });

@@ -3,13 +3,27 @@ import type { AdapterConfigFieldsProps } from "../types";
 import {
   Field,
   DraftInput,
-  DraftArgListInput,
   help,
 } from "../../components/agent-config-primitives";
-import { parseArgList, formatArgList } from "../../lib/parse-arg-list";
 
 const inputClass =
   "w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-muted-foreground/40";
+
+function formatArgList(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item): item is string => typeof item === "string")
+      .join(", ");
+  }
+  return typeof value === "string" ? value : "";
+}
+
+function parseCommaArgs(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 export function ProcessConfigFields({
   section,
@@ -39,8 +53,8 @@ export function ProcessConfigFields({
           placeholder="e.g. node, python"
         />
       </Field>
-      <Field configSection="advanced" label="Args" hint={help.args}>
-        <DraftArgListInput
+      <Field configSection="advanced" label="Args (comma-separated)" hint={help.args}>
+        <DraftInput
           value={
             isCreate
               ? values!.args
@@ -52,12 +66,12 @@ export function ProcessConfigFields({
               : mark(
                   "adapterConfig",
                   "args",
-                  v ? parseArgList(v) : undefined,
+                  v ? parseCommaArgs(v) : undefined,
                 )
           }
           immediate
-          testId="process-args-input"
-          placeholder={'e.g. script.js, --flag — or ["--tools", "read,bash"], or one per line'}
+          className={inputClass}
+          placeholder="e.g. script.js, --flag"
         />
       </Field>
     </>

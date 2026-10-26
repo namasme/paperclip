@@ -17,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import { HelpCircle, ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "../lib/utils";
 import { AGENT_ROLE_LABELS } from "@paperclipai/shared";
-import { parseArgList, formatArgList } from "../lib/parse-arg-list";
 
 /* ---- Help text for (?) tooltips ---- */
 export const help: Record<string, string> = {
@@ -44,8 +43,8 @@ export const help: Record<string, string> = {
   maxTurnsPerRun: "Maximum number of agentic turns (tool calls) per heartbeat run.",
   command: "The command to execute (e.g. node, python).",
   localCommand: "Override the path to the CLI command you want the adapter to call (e.g. /usr/local/bin/claude, codex, opencode).",
-  args: "Command-line arguments. Enter one per line, comma-separated, or as a JSON string array (e.g. [\"--flag\", \"a,b\"]) — items may contain commas.",
-  extraArgs: "Extra CLI arguments for local adapters. Enter one per line, comma-separated, or as a JSON string array (e.g. [\"--tools\", \"read,bash\"]) — items may contain commas.",
+  args: "Command-line arguments, comma-separated.",
+  extraArgs: "Extra CLI arguments for local adapters, comma-separated.",
   envVars: "Environment variables injected into the adapter process. Use plain values or secret references.",
   secretAccess:
     "Secrets this agent can reach. Env-var bindings are injected at run start; API-access bindings are fetched on demand via the run-bound agent API and never written to the environment.",
@@ -300,16 +299,12 @@ export function DraftTextarea({
   immediate,
   placeholder,
   minRows,
-  renderBelow,
-  dataTestId,
 }: {
   value: string;
   onCommit: (v: string) => void;
   immediate?: boolean;
   placeholder?: string;
   minRows?: number;
-  renderBelow?: (draft: string) => React.ReactNode;
-  dataTestId?: string;
 }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -329,97 +324,19 @@ export function DraftTextarea({
   useEffect(() => { adjustHeight(); }, [draft, adjustHeight]);
 
   return (
-    <div>
-      <textarea
-        ref={textareaRef}
-        data-testid={dataTestId}
-        className="w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-muted-foreground/40 resize-none overflow-hidden"
-        placeholder={placeholder}
-        value={draft}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          if (immediate) onCommit(e.target.value);
-        }}
-        onBlur={() => {
-          if (draft !== value) onCommit(draft);
-        }}
-        style={{ minHeight }}
-      />
-      {renderBelow?.(draft)}
-    </div>
-  );
-}
-
-/**
- * Live preview of parsed string-array items (chips). Shows the operator
- * exactly what parseArgList will store for the current draft.
- */
-export function ArgListPreview({
-  items,
-  testId = "arg-list-preview",
-}: {
-  items: string[];
-  testId?: string;
-}) {
-  if (items.length === 0) return null;
-  return (
-    <div
-      data-testid={testId}
-      className="mt-1.5 flex flex-wrap items-center gap-1"
-    >
-      {items.map((item, index) => (
-        <code
-          key={`${index}:${item}`}
-          data-testid="arg-list-item"
-          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/80"
-        >
-          {item}
-        </code>
-      ))}
-    </div>
-  );
-}
-
-/**
- * Textarea for string-array adapter config values (extraArgs, args) with
- * draft state, blur-commit, and a live preview of the parsed items.
- *
- * Supports the entry styles documented on parseArgList: JSON string array
- * (verbatim, items may contain commas), one item per line, or legacy
- * comma/whitespace separated text.
- */
-export function DraftArgListInput({
-  value,
-  onCommit,
-  immediate,
-  placeholder,
-  minRows = 2,
-  testId,
-}: {
-  value: string | unknown[];
-  onCommit: (v: string) => void;
-  immediate?: boolean;
-  placeholder?: string;
-  minRows?: number;
-  testId?: string;
-}) {
-  // Callers may seed this input with the raw stored value (an array) rather
-  // than pre-formatted text — eff() passes overlay values straight through.
-  // Coerce via formatArgList so the textarea always receives a string and
-  // comma-containing items round-trip as a JSON array instead of being
-  // re-joined with commas (which would mangle them on the next save).
-  const text = typeof value === "string" ? value : formatArgList(value);
-  return (
-    <DraftTextarea
-      dataTestId={testId}
-      value={text}
-      onCommit={onCommit}
-      immediate={immediate}
+    <textarea
+      ref={textareaRef}
+      className="w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-muted-foreground/40 resize-none overflow-hidden"
       placeholder={placeholder}
-      minRows={minRows}
-      renderBelow={(draft) => (
-        <ArgListPreview items={parseArgList(draft)} />
-      )}
+      value={draft}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        if (immediate) onCommit(e.target.value);
+      }}
+      onBlur={() => {
+        if (draft !== value) onCommit(draft);
+      }}
+      style={{ minHeight }}
     />
   );
 }

@@ -1,5 +1,11 @@
 import type { CreateConfigValues } from "../../components/AgentConfigForm";
-import { parseArgList } from "../../lib/parse-arg-list";
+
+function parseCommaArgs(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
 export function buildProcessConfig(v: CreateConfigValues): Record<string, unknown> {
   const ac: Record<string, unknown> = {};
@@ -7,6 +13,6 @@ export function buildProcessConfig(v: CreateConfigValues): Record<string, unknow
   ac.timeoutSec = 0;
   ac.graceSec = 15;
   if (v.command) ac.command = v.command;
-  if (v.args) ac.args = parseArgList(v.args);
+  if (v.args) ac.args = parseCommaArgs(v.args);
   return ac;
 }
