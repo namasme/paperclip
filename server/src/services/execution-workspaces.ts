@@ -311,7 +311,7 @@ export type ExecutionWorkspaceServiceOptions = {
   }>;
 };
 
-function parseGitHubRepository(repoUrl: string | null) {
+export function parseGitHubRepository(repoUrl: string | null) {
   if (!repoUrl) return null;
   const match = /^(?:https?:\/\/(?:www\.)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(repoUrl.trim());
   if (!match) return null;
