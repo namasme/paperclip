@@ -262,6 +262,48 @@ describe("persisted Git workspace source", () => {
       candidateBaseCwds: [path.join(alias, "original")] })).toBe(original);
   });
 
+  it.each([
+    ["https://github.com/ddoghq/dd-source", "git@github.com:ddoghq/dd-source.git"],
+    ["git@github.com:ddoghq/dd-source.git", "https://github.com/ddoghq/dd-source"],
+    ["https://github.com/ddoghq/dd-source", "https://github.com/ddoghq/dd-source.git"],
+    ["https://github.com/DDoGHQ/DD-Source.git", "git@github.com:ddoghq/dd-source"],
+    ["ssh://git@github.com/ddoghq/dd-source", "https://www.github.com/ddoghq/dd-source.git"],
+  ] as const)("accepts equivalent GitHub spellings of the stored repository (%s vs %s)", async (repoUrl, origin) => {
+    const { original, worktree, input } = await fixture();
+    await exec("git", ["-C", original, "remote", "set-url", "origin", origin]);
+    const github = { ...input, workspace: { ...input.workspace, repoUrl } };
+    expect(await resolvePersistedGitWorkspaceSource(github)).toBe(original);
+    expect(await fs.readFile(path.join(worktree, "retained.txt"), "utf8")).toBe("keep this work\n");
+  });
+
+  it("keeps rejecting a different GitHub repository under any spelling", async () => {
+    const { original, worktree, input } = await fixture();
+    await exec("git", ["-C", original, "remote", "set-url", "origin", "git@github.com:ddoghq/other.git"]);
+    await expect(resolvePersistedGitWorkspaceSource({ ...input,
+      workspace: { ...input.workspace, repoUrl: "https://github.com/ddoghq/dd-source" } })).rejects.toMatchObject({
+      resultJson: { workspaceValidation: { reasonCode: "source_repository_mismatch" } },
+    });
+    expect(await fs.readFile(path.join(worktree, "retained.txt"), "utf8")).toBe("keep this work\n");
+  });
+
+  it("keeps strict equality when only one side is a GitHub URL", async () => {
+    const { input } = await fixture();
+    await expect(resolvePersistedGitWorkspaceSource({ ...input,
+      workspace: { ...input.workspace, repoUrl: "https://github.com/example/original.git" } })).rejects.toMatchObject({
+      resultJson: { workspaceValidation: { reasonCode: "source_repository_mismatch" } },
+    });
+  });
+
+  it("rebuilds a missing worktree from a candidate under an equivalent GitHub spelling", async () => {
+    const { original, replacement, worktree, input } = await fixture();
+    await exec("git", ["-C", original, "remote", "set-url", "origin", "git@github.com:ddoghq/dd-source.git"]);
+    await exec("git", ["-C", replacement, "remote", "set-url", "origin", "https://github.com/ddoghq/other.git"]);
+    await exec("git", ["-C", original, "worktree", "remove", "--force", worktree]);
+    expect(await resolvePersistedGitWorkspaceSource({ ...input,
+      workspace: { ...input.workspace, repoUrl: "https://github.com/ddoghq/dd-source" },
+      candidateBaseCwds: [replacement, original] })).toBe(original);
+  });
+
   it("mismatched saved paths never materialize another source", async () => {
     const { replacement, input } = await fixture();
     const materializeOriginalRepository = vi.fn();

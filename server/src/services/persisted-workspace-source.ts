@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { ExecutionWorkspace } from "@paperclipai/shared";
 import { inspectManagedGitWorktreeBranch, WorkspaceRuntimeValidationFailure } from "./workspace-runtime.js";
+import { parseGitHubRepository } from "./execution-workspaces.js";
 import type { ManagedGitInspectionDiagnostic, PersistedWorkspaceSourceReasonCode } from "./workspace-validation-diagnostics.js";
 
 const exec = promisify(execFile);
@@ -55,6 +56,18 @@ async function gitDirectory(cwd: string, flag: "--absolute-git-dir" | "--git-com
     cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, timeout: 10_000, maxBuffer: 16 * 1024,
   }).then(result => result.stdout.trim() || null).catch(() => null);
   return directory ? canonicalDirectory(directory) : null;
+}
+
+// GitHub's https and scp-like spellings of the same repository must not count
+// as a mismatch. Compare GitHub identities when both sides parse as GitHub
+// repositories; otherwise fall back to strict equality on the raw origin so
+// non-GitHub URLs (and insteadOf-masked transports) keep exact-match semantics.
+function originMatchesRepository(origin: string | null, repoUrl: string): boolean {
+  if (origin === null) return false;
+  const expected = parseGitHubRepository(repoUrl);
+  const actual = parseGitHubRepository(origin);
+  if (expected && actual) return expected.owner === actual.owner && expected.repo === actual.repo;
+  return origin === repoUrl.trim();
 }
 
 async function hasLinkedWorktreeStorage(cwd: string, owner: string): Promise<boolean> {
@@ -163,7 +176,7 @@ export async function resolvePersistedGitWorkspaceSource(input: {
       const inspection = await inspectManagedGitWorktreeBranch({ worktreePath: existing, repoRoot: owner, expectedBranchName: null });
       if (inspection.inspectionDiagnostic) failedInspection ??= inspection.inspectionDiagnostic;
       if (!inspection.valid || !await hasLinkedWorktreeStorage(existing, owner)) continue;
-      if (workspace.repoUrl && await readOrigin(owner) !== workspace.repoUrl.trim()) {
+      if (workspace.repoUrl && !originMatchesRepository(await readOrigin(owner), workspace.repoUrl)) {
         repositoryMismatch = true;
         continue;
       }
@@ -181,7 +194,7 @@ export async function resolvePersistedGitWorkspaceSource(input: {
   // primary is never a fallback for a missing historical worktree.
   let failedInspection: ManagedGitInspectionDiagnostic | null = null;
   for (const candidate of knownRoots) {
-    if (workspace.repoUrl && await readOrigin(candidate) !== workspace.repoUrl.trim()) continue;
+    if (workspace.repoUrl && !originMatchesRepository(await readOrigin(candidate), workspace.repoUrl)) continue;
     const inspection = await inspectManagedGitWorktreeBranch({ worktreePath: candidate, repoRoot: candidate, expectedBranchName: null });
     if (inspection.valid) return candidate;
     if (inspection.inspectionDiagnostic) failedInspection ??= inspection.inspectionDiagnostic;
@@ -194,7 +207,7 @@ export async function resolvePersistedGitWorkspaceSource(input: {
     const materialized = await input.materializeOriginalRepository();
     const owner = await canonicalDirectory(materialized);
     const expectedRoots = await roots();
-    if (owner && expectedRoots.has(owner) && await readOrigin(owner) === workspace.repoUrl.trim()) return owner;
+    if (owner && expectedRoots.has(owner) && originMatchesRepository(await readOrigin(owner), workspace.repoUrl)) return owner;
   }
   fail(workspace, "source_repository_unavailable");
 }
